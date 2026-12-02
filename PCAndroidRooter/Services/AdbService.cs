@@ -675,7 +675,7 @@ namespace PCAndroidRooter.Services;
         };
     }
 
-    public async Task<bool> ExtractBootImgAsync(string serial, BootPartitionInfo partition, string outputPath, CancellationToken ct = default)
+    public async Task<BootImageExtractResult> ExtractBootImgAsync(string serial, BootPartitionInfo partition, string outputPath, CancellationToken ct = default)
     {
         OutputReceived?.Invoke($"Extrayendo boot.img desde {partition.Path} ({partition.Size / 1024 / 1024} MB)...");
 
@@ -698,11 +698,12 @@ namespace PCAndroidRooter.Services;
             {
                 var fileInfo = new FileInfo(outputPath);
                 OutputReceived?.Invoke($"Boot.img extraído: {outputPath} ({fileInfo.Length / 1024 / 1024} MB)");
-                return true;
+                return new BootImageExtractResult { Success = true, OutputPath = outputPath };
             }
         }
 
-        if (ct.IsCancellationRequested) return false;
+        if (ct.IsCancellationRequested)
+            return new BootImageExtractResult { Success = false, Error = "Extracción cancelada por el usuario." };
 
         OutputReceived?.Invoke("Usando método exec-out directo (raw binary)...");
         try
@@ -718,7 +719,8 @@ namespace PCAndroidRooter.Services;
             };
 
             using var process = Process.Start(psi);
-            if (process == null) return false;
+            if (process == null)
+                return new BootImageExtractResult { Success = false, Error = "No se pudo iniciar proceso adb" };
 
             using var outputFile = File.Create(outputPath);
             // Leer stdout y stderr EN PARALELO: si stderr llena su buffer (4KB)
@@ -737,7 +739,7 @@ namespace PCAndroidRooter.Services;
             {
                 var fileInfo = new FileInfo(outputPath);
                 OutputReceived?.Invoke($"Boot.img extraído vía exec-out: {outputPath} ({fileInfo.Length / 1024 / 1024} MB)");
-                return true;
+                return new BootImageExtractResult { Success = true, OutputPath = outputPath };
             }
 
             if (!string.IsNullOrEmpty(error))
@@ -746,16 +748,34 @@ namespace PCAndroidRooter.Services;
         catch (OperationCanceledException)
         {
             OutputReceived?.Invoke("Extracción cancelada por el usuario.");
-            return false;
+            return new BootImageExtractResult { Success = false, Error = "Extracción cancelada por el usuario." };
         }
         catch (Exception ex)
         {
             OutputReceived?.Invoke($"Error en exec-out: {ex.Message}");
         }
 
-        OutputReceived?.Invoke("ERROR: No se pudo extraer boot.img.");
+        // Ambos métodos fallaron: obtener fingerprint para solicitar imagen oficial
+        OutputReceived?.Invoke("ERROR: No se pudo extraer boot.img (dd y exec-out fallaron).");
         OutputReceived?.Invoke("El dispositivo puede tener el bootloader bloqueado o partición no legible.");
-        return false;
+
+        var fpResult = await Task.Run(() =>
+            ExecuteAdb($"-s {serial} shell getprop ro.build.fingerprint", ct: ct, timeoutMs: 8000), ct);
+        var fingerprint = fpResult.Success ? fpResult.Output.Trim() : string.Empty;
+
+        if (!string.IsNullOrEmpty(fingerprint))
+        {
+            OutputReceived?.Invoke($"Build fingerprint detectado: {fingerprint}");
+            OutputReceived?.Invoke("Se requiere el archivo init_boot.img / boot.img oficial de ESA MISMA BUILD.");
+        }
+
+        return new BootImageExtractResult
+        {
+            Success = false,
+            RequiresOfficialImage = true,
+            Fingerprint = fingerprint,
+            Error = "Extracción falló; se necesita imagen oficial del mismo build"
+        };
     }
 
     public AdbCommandResult PushFile(string serial, string localPath, string remotePath, int timeoutMs = 120000)
@@ -780,7 +800,7 @@ namespace PCAndroidRooter.Services;
         return ExecuteAdb($"-s {serial} pull \"{remotePath}\" \"{localPath}\"", timeoutMs: timeoutMs);
     }
 
-    public AdbCommandResult Shell(string serial, string command, int timeoutMs = 15000, CancellationToken ct = default)
+    public virtual AdbCommandResult Shell(string serial, string command, int timeoutMs = 15000, CancellationToken ct = default)
     {
         GuardValidSerial(serial);
         return ExecuteAdb($"-s {serial} shell \"{command}\"", ct: ct, timeoutMs: timeoutMs);

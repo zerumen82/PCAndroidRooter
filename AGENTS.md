@@ -77,7 +77,6 @@ Commit `594afa0` (`fix: root no longer wipes the phone`):
 
 ## Qué falta
 
-- Si `dd` de la partición falla, pedir el `init_boot.img` / `boot.img` oficial de esa misma build (`ro.build.fingerprint`). No está hecho.
 - El backup de fotos y APK sigue siendo parcial (`Take(50)`, `head`). No es una copia del teléfono y no autoriza un wipe.
 - Código muerto que no hay que volver a cablear al root: `SamsungUnlockFlowAsync`, `AdbExploitRootAsync`, `TemporaryRootAsync`, `KernelSURootAsync`, `CustomRecoveryRootAsync`.
 
@@ -91,6 +90,9 @@ Los pasos 1 a 5 están hechos. El siguiente es el 6, y la imagen oficial si `dd`
 4. Hecho. Botón Restaurar boot.
 5. Hecho. Esos métodos ya no salen en la ventana.
 6. Hecho. `RootService` partida en `RootServiceBase` (log/eventos), `MagiskRootService` (parche, One-Click, fastboot boot, commit, restaurar boot, heimdall), `UnlockDangerService` (unlock OEM, MTK, Samsung Download, backups) y `RestoreService` (restaurar backup). `RootService` queda como fachada con la misma API. El root solo llega al unlock vía `IUnlockDanger` (gate de batería + `EnsureBootloaderForRootAsync`); no contiene `flashing unlock`, `oem unlock` ni MTKClient.
+7. Hecho. Si `dd` o `exec-out` fallan, se obtiene `ro.build.fingerprint` y se solicita al usuario el `init_boot.img` / `boot.img` oficial de esa build. La imagen seleccionada se valida antes de continuar.
+8. Hecho. `CleanupScope` garantiza la limpieza temporal en éxito, fallo o cancelación para los recorridos Magisk y Fastboot Boot.
+9. Hecho. La descarga de Magisk se inicia en paralelo al comienzo del flujo, se reutiliza una descarga activa y usa caché de versión durante cinco minutos.
 
 ## Regla de corrección de problemas (obligatoria)
 

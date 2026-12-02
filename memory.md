@@ -65,7 +65,7 @@ Refactor → plan aprobado antes de tocar código, **AGENTS.md manda**, revisar 
 
 ## Estado de la implementación
 
-Pasos 1–6 hechos; **el siguiente es el 7**:
+Pasos 1–9 hechos:
 
 1. ✅ `MayBeginRoot`, `MayFlashPermanent`, `MayUnlockDuringRoot`, `MayRestoreOriginal`.
 2. ✅ `ChooseBootPartition` + `IsFlashableBootPartition`.
@@ -73,11 +73,12 @@ Pasos 1–6 hechos; **el siguiente es el 7**:
 4. ✅ Botón Restaurar boot.
 5. ✅ Métodos falsos fuera de la ventana.
 6. ✅ `RootService` partida: `RootServiceBase` (log/eventos), `MagiskRootService` (parche, One-Click, fastboot boot, commit, restaurar boot, heimdall Samsung), `UnlockDangerService` (unlock OEM, MTK, Samsung Download unlock, backups) y `RestoreService` (restaurar backup). `RootService` = fachada, misma API. El root llega al unlock solo vía `IUnlockDanger`; sin `flashing unlock`/`oem unlock`/MTK en el root.
-7. ⬜ **Pendiente**: si `dd` falla, pedir el `init_boot.img` / `boot.img` oficial de la misma build (`ro.build.fingerprint`).
+7. ✅ **Fall back a imagen oficial**: si `dd`/`exec-out` fallan, se lee `ro.build.fingerprint` y se pide al usuario el `init_boot.img` / `boot.img` oficial de esa build; se valida fingerprint antes de continuar.
+8. ✅ **Limpieza garantizada (try/finally scope)**: `CleanupScope` en `RootServiceBase` asegura limpieza de `/data/local/tmp/` en **cualquier** salida (éxito, fallo, cancelación) en `MagiskRootAsync` y `FastbootBootAsync`. Elimina llamadas manuales dispersas. Tests: `CleanupScopeTests.cs` (5 tests).
+9. ✅ **Descarga Magisk en paralelo**: `MagiskService.DownloadMagiskAsync(CancellationToken)` inicia descarga al inicio del flujo y se `await` en PASO 3; cache de versión (TTL 5 min); evita descargas duplicadas; tests: `MagiskServiceTests.cs` (6 tests).
 
 ## Pendientes / conocidos
 
-- Imagen oficial de boot si `dd` falla (paso 7 de arriba).
 - Backup de fotos y APK parcial (`Take(50)`, `head`): no es copia del teléfono ni autoriza un wipe.
 - Código muerto que **no** hay que recablear al root: `SamsungUnlockFlowAsync`, `AdbExploitRootAsync`, `TemporaryRootAsync`, `KernelSURootAsync`, `CustomRecoveryRootAsync`.
 

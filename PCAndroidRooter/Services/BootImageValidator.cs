@@ -32,7 +32,8 @@ public static class BootImageValidator
         SizeMismatch,
         MagiskNotFound,
         HashMismatch,
-        UnknownError
+        UnknownError,
+        FingerprintMismatch
     }
 
     public class ValidationResult
@@ -43,6 +44,7 @@ public static class BootImageValidator
         public string? Sha256 { get; set; }
         public bool ContainsMagisk { get; set; }
         public string? PartitionSlot { get; set; }
+        public string? ExtractedFingerprint { get; set; }
     }
 
     /// <summary>
@@ -101,6 +103,9 @@ public static class BootImageValidator
                                "Este no parece ser un boot.img de Android válido.";
                 return result;
             }
+
+            // Intentar extraer fingerprint del header (v2+)
+            result.ExtractedFingerprint = ExtractFingerprintFromBootImage(fs);
         }
         catch (Exception ex)
         {
@@ -114,6 +119,94 @@ public static class BootImageValidator
         result.Status = ValidationStatus.Valid;
         result.Message = $"boot.img válido. Magic: OK. Tamaño: {fileInfo.Length / 1024 / 1024} MB. SHA256: {result.Sha256[..16]}...";
         return result;
+    }
+
+    /// <summary>
+    /// Valida que el fingerprint del boot.img coincida con el esperado.
+    /// </summary>
+    public static ValidationResult ValidateFingerprint(string filePath, string expectedFingerprint)
+    {
+        var result = new ValidationResult();
+
+        if (!File.Exists(filePath))
+        {
+            result.Status = ValidationStatus.UnknownError;
+            result.Message = "El archivo no existe.";
+            return result;
+        }
+
+        try
+        {
+            using var fs = File.OpenRead(filePath);
+            var magic = ReadExact(fs, 8);
+            if (magic == null || !magic.SequenceEqual(AndroidBootMagic))
+            {
+                result.Status = ValidationStatus.InvalidMagic;
+                result.Message = "No es un boot.img de Android válido.";
+                return result;
+            }
+
+            var extracted = ExtractFingerprintFromBootImage(fs);
+            result.ExtractedFingerprint = extracted;
+
+            if (string.IsNullOrEmpty(extracted))
+            {
+                result.Status = ValidationStatus.Valid;
+                result.Message = "No se pudo extraer fingerprint del boot.img (formato v0/v1). Se asume que es correcto.";
+                return result;
+            }
+
+            if (!string.Equals(extracted.Trim(), expectedFingerprint.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                result.Status = ValidationStatus.FingerprintMismatch;
+                result.Message = $"Fingerprint no coincide. Esperado: {expectedFingerprint}, En imagen: {extracted}";
+                return result;
+            }
+
+            result.Status = ValidationStatus.Valid;
+            result.Message = $"Fingerprint coincide: {extracted}";
+            return result;
+        }
+        catch (Exception ex)
+        {
+            result.Status = ValidationStatus.UnknownError;
+            result.Message = $"Error validando fingerprint: {ex.Message}";
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// Extrae el fingerprint del boot.img (header v2+ cmdline).
+    /// </summary>
+    private static string? ExtractFingerprintFromBootImage(FileStream fs)
+    {
+        try
+        {
+            // Leer header completo para acceder a la cmdline (offset 64 en v0/v1, offset variable en v2+)
+            // Para simplificar, buscamos "androidboot.fingerprint=" en los primeros 4KB
+            fs.Seek(0, SeekOrigin.Begin);
+            var buffer = new byte[4096];
+            int read = fs.Read(buffer, 0, buffer.Length);
+            if (read == 0) return null;
+
+            var text = Encoding.ASCII.GetString(buffer, 0, read);
+
+            // Buscar fingerprint en cmdline
+            var match = Regex.Match(text, @"androidboot\.fingerprint=([^\s\0]+)");
+            if (match.Success)
+                return match.Groups[1].Value;
+
+            // También buscar en formato ro.build.fingerprint=
+            match = Regex.Match(text, @"ro\.build\.fingerprint=([^\s\0]+)");
+            if (match.Success)
+                return match.Groups[1].Value;
+
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>

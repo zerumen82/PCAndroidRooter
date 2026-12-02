@@ -33,15 +33,6 @@ public class MagiskRootService : RootServiceBase
         _unlock = unlock;
     }
 
-    private void CleanupDeviceTempFiles(string serial)
-    {
-        try
-        {
-            _adbService.Shell(serial, "rm -rf /data/local/tmp/magisk /data/local/tmp/boot_to_patch.img /data/local/tmp/ramdisk.cpio /data/local/tmp/new-boot.img /data/local/tmp/boot_to_patch.img.bak /data/local/tmp/boot_to_patch.img_tmp");
-        }
-        catch { }
-    }
-
     private const string RemoteMagiskDir = "/data/local/tmp/magisk";
     private static readonly string[] MagiskBinaryFiles =
         { "magiskboot", "magiskboot32", "magisk64", "magisk32", "magiskinit" };
@@ -109,6 +100,13 @@ public class MagiskRootService : RootServiceBase
         Log("╔═══════════════════════════════════════════╗");
         Log("║   ROOT VÍA MAGISK                        ║");
         Log("╚═══════════════════════════════════════════╝");
+
+        // Scope de limpieza garantizada: se ejecuta al salir (éxito, fallo, cancelación)
+        using var cleanup = new CleanupScope(serial, _adbService, Log, ct);
+
+        // Iniciar descarga Magisk EN PARALELO con validación dispositivo/partición
+        // (no depende de deviceInfo ni bootPart)
+        var magiskDownloadTask = _magiskService.DownloadMagiskAsync(ct);
 
         // ════════════════════════════════════════════════════
         // PASO 1: Verificar dispositivo y estado
@@ -213,16 +211,14 @@ public class MagiskRootService : RootServiceBase
         // PASO 3: Verificar e instalar binaries Magisk
         // ════════════════════════════════════════════════════
         Log("\nPASO 3: Verificando binaries de Magisk...");
-        if (!_magiskService.HasBinaries)
+
+        // Esperar descarga paralela iniciada al principio
+        var downloaded = await magiskDownloadTask;
+        if (!downloaded)
         {
-            Log("  Binaries no encontrados. Descargando Magisk...");
-            var downloaded = await _magiskService.DownloadMagiskAsync();
-            if (!downloaded)
-            {
-                LogError("No se pudo descargar Magisk.");
-                Log("  Verifica tu conexión a internet.");
-                return RootMethodStatus.Failed;
-            }
+            LogError("No se pudo descargar Magisk.");
+            Log("  Verifica tu conexión a internet.");
+            return RootMethodStatus.Failed;
         }
 
         // Verificar integridad de los binaries críticos (preferir copia de la ABI del dispositivo)
@@ -266,11 +262,58 @@ public class MagiskRootService : RootServiceBase
         // ════════════════════════════════════════════════════
         Log("\nPASO 4: Extrayendo boot.img del dispositivo...");
         var bootImgLocal = Path.Combine(_magiskService.MagiskDir, "boot.img");
-            var bootImgBackup = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+        var bootImgBackup = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
             $"boot_original_{AdbService.SanitizeFileName(deviceInfo.Model)}_{DateTime.Now:yyyyMMdd_HHmmss}.img");
 
-        var extracted = await _adbService.ExtractBootImgAsync(serial, bootPart, bootImgLocal, ct);
-        if (!extracted)
+        var extractResult = await _adbService.ExtractBootImgAsync(serial, bootPart, bootImgLocal, ct);
+        if (extractResult.RequiresOfficialImage)
+        {
+            LogError("No se pudo extraer boot.img automáticamente.");
+            Log($"Se necesita el init_boot.img / boot.img oficial de la build: {extractResult.Fingerprint}");
+
+            var officialImg = await RequestOfficialBootImageAsync(extractResult.Fingerprint, ct);
+            if (string.IsNullOrEmpty(officialImg) || !File.Exists(officialImg))
+            {
+                LogError("No se proporcionó imagen oficial válida. No se puede continuar.");
+                return RootMethodStatus.Failed;
+            }
+
+            // Copiar la imagen oficial como boot.img local
+            try
+            {
+                File.Copy(officialImg, bootImgLocal, overwrite: true);
+                LogOk($"Imagen oficial copiada: {bootImgLocal}");
+            }
+            catch (Exception ex)
+            {
+                LogError($"Error copiando imagen oficial: {ex.Message}");
+                return RootMethodStatus.Failed;
+            }
+
+            // Validar fingerprint de la imagen oficial
+            if (!string.IsNullOrEmpty(extractResult.Fingerprint))
+            {
+                Log("  Validando fingerprint de la imagen oficial...");
+                var fpValidation = BootImageValidator.ValidateFingerprint(bootImgLocal, extractResult.Fingerprint);
+                if (fpValidation.Status == BootImageValidator.ValidationStatus.FingerprintMismatch)
+                {
+                    LogError($"Fingerprint no coincide: {fpValidation.Message}");
+                    Log("  La imagen proporcionada no pertenece a la misma build que el dispositivo.");
+                    File.Delete(bootImgLocal);
+                    return RootMethodStatus.Failed;
+                }
+                else if (fpValidation.Status != BootImageValidator.ValidationStatus.Valid)
+                {
+                    LogWarning($"No se pudo validar fingerprint: {fpValidation.Message}");
+                    Log("  Continuando (la imagen puede ser formato v0/v1 sin fingerprint en header).");
+                }
+                else
+                {
+                    LogOk($"  Fingerprint verificado: {fpValidation.ExtractedFingerprint}");
+                }
+            }
+        }
+        else if (!extractResult.Success)
         {
             LogError("No se pudo extraer boot.img.");
             Log("  Causas posibles:");
@@ -398,7 +441,6 @@ public class MagiskRootService : RootServiceBase
             LogError("No se generó ramdisk.cpio durante el desempaquete.");
             Log("  El boot.img puede no tener ramdisk (dispositivo con init_in_boot).");
             Log("  Este dispositivo puede requerir un método diferente.");
-            _adbService.Shell(serial, cleanupCmd, ct: ct);
             return RootMethodStatus.Failed;
         }
         LogOk("  ramdisk.cpio verificado.");
@@ -430,8 +472,6 @@ public class MagiskRootService : RootServiceBase
             if (!patchResult.Success || patchResult.Error.Contains("error", StringComparison.OrdinalIgnoreCase))
             {
                 LogError("No se pudo inyectar Magisk en el ramdisk.");
-                Log("  Restaurando estado limpio...");
-                CleanupDeviceTempFiles(serial);
                 Log("  El archivo original está respaldado en: " + bootImgBackup);
                 return RootMethodStatus.Failed;
             }
@@ -495,7 +535,6 @@ public class MagiskRootService : RootServiceBase
         {
             LogError($"boot.img reempaquetado inválido ({repackedSize} bytes).");
             Log("  El reempaquete falló. No se flasheará un archivo corrupto.");
-            _adbService.Shell(serial, "rm -rf /data/local/tmp/magisk /data/local/tmp/boot_to_patch.img /data/local/tmp/ramdisk.cpio /data/local/tmp/new-boot.img /data/local/tmp/boot_to_patch.img.bak");
             Log("  El archivo original está respaldado en: " + bootImgBackup);
             return RootMethodStatus.Failed;
         }
@@ -533,7 +572,6 @@ public class MagiskRootService : RootServiceBase
         if (!pulled)
         {
             LogError("No se pudo descargar el boot.img parcheado.");
-            _adbService.Shell(serial, "rm -rf /data/local/tmp/magisk /data/local/tmp/boot_to_patch.img /data/local/tmp/ramdisk.cpio /data/local/tmp/new-boot.img /data/local/tmp/boot_to_patch.img.bak");
             return RootMethodStatus.Failed;
         }
         ct.ThrowIfCancellationRequested();
@@ -549,7 +587,6 @@ public class MagiskRootService : RootServiceBase
             LogError($"VALIDACIÓN FALLIDA: {patchedValidation.Message}");
             Log("  No se flasheará un archivo que no pasa las verificaciones de seguridad.");
             Log("  El archivo original está respaldado en: " + bootImgBackup);
-            _adbService.Shell(serial, "rm -rf /data/local/tmp/magisk /data/local/tmp/boot_to_patch.img /data/local/tmp/ramdisk.cpio /data/local/tmp/new-boot.img /data/local/tmp/boot_to_patch.img.bak");
             _adbService.RestartAdb();
             return RootMethodStatus.Failed;
         }
@@ -573,7 +610,6 @@ public class MagiskRootService : RootServiceBase
             LogError("No hay evidencia de Magisk en el boot parcheado (inyección sin verificar y sin firmas).");
             Log("  El parche falló. NO se flasheará este boot.img.");
             Log("  El archivo original está respaldado en: " + bootImgBackup);
-            _adbService.Shell(serial, cleanupCmd, ct: ct);
             _adbService.RestartAdb();
             return RootMethodStatus.Failed;
         }
@@ -779,6 +815,12 @@ public class MagiskRootService : RootServiceBase
 
     public async Task<RootMethodStatus> FastbootBootAsync(string serial, CancellationToken ct)
     {
+        // Scope de limpieza garantizada: se ejecuta al salir (éxito, fallo, cancelación)
+        using var cleanup = new CleanupScope(serial, _adbService, Log, ct);
+
+        // Iniciar descarga Magisk EN PARALELO con validación dispositivo/partición
+        var magiskDownloadTask = _magiskService.DownloadMagiskAsync(ct);
+
         Log("═══════════════════════════════════════════");
         Log("     ROOT TEMPORAL VÍA FASTBOOT BOOT");
         Log("═══════════════════════════════════════════");
@@ -829,14 +871,13 @@ public class MagiskRootService : RootServiceBase
         ct.ThrowIfCancellationRequested();
 
         Log("\nPASO 2: Descargando Magisk...");
-        if (!_magiskService.HasBinaries)
+
+        // Esperar descarga paralela iniciada al principio
+        var downloaded = await magiskDownloadTask;
+        if (!downloaded)
         {
-            var downloaded = await _magiskService.DownloadMagiskAsync();
-            if (!downloaded)
-            {
-                Log("ERROR: No se pudo descargar Magisk.");
-                return RootMethodStatus.Failed;
-            }
+            Log("ERROR: No se pudo descargar Magisk.");
+            return RootMethodStatus.Failed;
         }
         Log("Magisk listo.");
 
@@ -844,8 +885,54 @@ public class MagiskRootService : RootServiceBase
 
         Log("\nPASO 3: Extrayendo boot.img del dispositivo...");
         var bootImgLocal = Path.Combine(_magiskService.MagiskDir, "boot.img");
-        var extracted = await _adbService.ExtractBootImgAsync(serial, bootPart, bootImgLocal, ct);
-        if (!extracted)
+        var extractResult = await _adbService.ExtractBootImgAsync(serial, bootPart, bootImgLocal, ct);
+        if (extractResult.RequiresOfficialImage)
+        {
+            LogError("No se pudo extraer boot.img automáticamente.");
+            Log($"Se necesita el init_boot.img / boot.img oficial de la build: {extractResult.Fingerprint}");
+
+            var officialImg = await RequestOfficialBootImageAsync(extractResult.Fingerprint, ct);
+            if (string.IsNullOrEmpty(officialImg) || !File.Exists(officialImg))
+            {
+                LogError("No se proporcionó imagen oficial válida. No se puede continuar.");
+                return RootMethodStatus.Failed;
+            }
+
+            try
+            {
+                File.Copy(officialImg, bootImgLocal, overwrite: true);
+                LogOk($"Imagen oficial copiada: {bootImgLocal}");
+            }
+            catch (Exception ex)
+            {
+                LogError($"Error copiando imagen oficial: {ex.Message}");
+                return RootMethodStatus.Failed;
+            }
+
+            // Validar fingerprint de la imagen oficial
+            if (!string.IsNullOrEmpty(extractResult.Fingerprint))
+            {
+                Log("  Validando fingerprint de la imagen oficial...");
+                var fpValidation = BootImageValidator.ValidateFingerprint(bootImgLocal, extractResult.Fingerprint);
+                if (fpValidation.Status == BootImageValidator.ValidationStatus.FingerprintMismatch)
+                {
+                    LogError($"Fingerprint no coincide: {fpValidation.Message}");
+                    Log("  La imagen proporcionada no pertenece a la misma build que el dispositivo.");
+                    File.Delete(bootImgLocal);
+                    return RootMethodStatus.Failed;
+                }
+                else if (fpValidation.Status != BootImageValidator.ValidationStatus.Valid)
+                {
+                    LogWarning($"No se pudo validar fingerprint: {fpValidation.Message}");
+                    Log("  Continuando (la imagen puede ser formato v0/v1 sin fingerprint en header).");
+                }
+                else
+                {
+                    LogOk($"  Fingerprint verificado: {fpValidation.ExtractedFingerprint}");
+                }
+            }
+        }
+        else if (!extractResult.Success)
         {
             Log("ERROR: No se pudo extraer boot.img.");
             return RootMethodStatus.Failed;
@@ -1117,7 +1204,6 @@ public class MagiskRootService : RootServiceBase
 
         LogOk("Root grabado y verificado. Los datos de usuario no se han borrado.");
         Log($"  Para volver atrás: Restaurar boot original ({session.OriginalPath}).");
-        _adbService.Shell(serial, "rm -rf /data/local/tmp/magisk /data/local/tmp/boot_to_patch.img /data/local/tmp/ramdisk.cpio /data/local/tmp/new-boot.img");
         return RootMethodStatus.Success;
     }
 

@@ -138,6 +138,12 @@ public partial class MainViewModel : ObservableObject
                 if (method != null) method.Status = status;
             });
         };
+
+        _rootService.RequestOfficialBootImage += async (fingerprint, ct) =>
+        {
+            return await Application.Current?.Dispatcher.InvokeAsync(() =>
+                RequestOfficialBootImageFromUser(fingerprint)) ?? string.Empty;
+        };
     }
 
     private void InitializeMethods()
@@ -754,55 +760,78 @@ public partial class MainViewModel : ObservableObject
       }
 
      [RelayCommand]
-     private void BrowseBackupDirectory()
-     {
-         var dialog = new Microsoft.Win32.OpenFileDialog
-         {
-             Title = "Seleccionar archivo de backup ZIP o carpeta",
-             Filter = "Archivos ZIP de backup|*.zip|Todos los archivos|*.*",
-             CheckFileExists = true,
-             Multiselect = false
-         };
+      private void BrowseBackupDirectory()
+      {
+          var dialog = new Microsoft.Win32.OpenFileDialog
+          {
+              Title = "Seleccionar archivo de backup ZIP o carpeta",
+              Filter = "Archivos ZIP de backup|*.zip|Todos los archivos|*.*",
+              CheckFileExists = true,
+              Multiselect = false
+          };
 
-         if (dialog.ShowDialog() == true)
-         {
-             var selectedPath = dialog.FileName;
-             if (File.Exists(selectedPath) && selectedPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-             {
-                 // Auto-extract ZIP
-                 var backupDir = Path.Combine(Path.GetDirectoryName(selectedPath) ?? "", Path.GetFileNameWithoutExtension(selectedPath));
-                 try
-                 {
-                     if (Directory.Exists(backupDir))
-                     {
-                         AppendLog($"Directorio ya existe: {backupDir}");
-                     }
-                     else
-                     {
-                         AppendLog($"Descomprimiendo backup: {Path.GetFileName(selectedPath)}...");
-                         System.IO.Compression.ZipFile.ExtractToDirectory(selectedPath, backupDir);
-                         AppendLog($"Backup descomprimido en: {backupDir}");
-                     }
-                     BackupDirectory = backupDir;
-                 }
-                 catch (Exception ex)
-                 {
-                     AppendLog($"[ERROR] No se pudo descomprimir: {ex.Message}");
-                 }
-             }
-             else if (Directory.Exists(selectedPath))
-             {
-                 BackupDirectory = selectedPath;
-                 AppendLog($"Directorio de backup seleccionado: {selectedPath}");
-             }
-             else
-             {
-                 AppendLog("[ERROR] Seleccione un archivo ZIP válido o una carpeta de backup.");
-             }
-         }
-     }
+          if (dialog.ShowDialog() == true)
+          {
+              var selectedPath = dialog.FileName;
+              if (File.Exists(selectedPath) && selectedPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+              {
+                  // Auto-extract ZIP
+                  var backupDir = Path.Combine(Path.GetDirectoryName(selectedPath) ?? "", Path.GetFileNameWithoutExtension(selectedPath));
+                  try
+                  {
+                      if (Directory.Exists(backupDir))
+                      {
+                          AppendLog($"Directorio ya existe: {backupDir}");
+                      }
+                      else
+                      {
+                          AppendLog($"Descomprimiendo backup: {Path.GetFileName(selectedPath)}...");
+                          System.IO.Compression.ZipFile.ExtractToDirectory(selectedPath, backupDir);
+                          AppendLog($"Backup descomprimido en: {backupDir}");
+                      }
+                      BackupDirectory = backupDir;
+                  }
+                  catch (Exception ex)
+                  {
+                      AppendLog($"[ERROR] No se pudo descomprimir: {ex.Message}");
+                  }
+              }
+              else if (Directory.Exists(selectedPath))
+              {
+                  BackupDirectory = selectedPath;
+                  AppendLog($"Directorio de backup seleccionado: {selectedPath}");
+              }
+              else
+              {
+                  AppendLog("[ERROR] Seleccione un archivo ZIP válido o una carpeta de backup.");
+              }
+          }
+      }
 
-    private readonly object _logLock = new();
+      private string RequestOfficialBootImageFromUser(string fingerprint)
+      {
+          var dialog = new Microsoft.Win32.OpenFileDialog
+          {
+              Title = $"Seleccionar init_boot.img / boot.img oficial (build: {fingerprint})",
+              Filter = "Imágenes de boot Android|*.img|Todos los archivos|*.*",
+              CheckFileExists = true,
+              Multiselect = false
+          };
+
+          if (dialog.ShowDialog() == true)
+          {
+              var selectedPath = dialog.FileName;
+              if (File.Exists(selectedPath))
+              {
+                  AppendLog($"Imagen oficial seleccionada: {selectedPath}");
+                  return selectedPath;
+              }
+          }
+          AppendLog("Usuario canceló la selección de imagen oficial.");
+          return string.Empty;
+      }
+
+      private readonly object _logLock = new();
 
     public void AppendLog(string message)
     {

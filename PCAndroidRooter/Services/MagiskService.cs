@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -7,6 +9,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace PCAndroidRooter.Services;
@@ -14,8 +17,19 @@ namespace PCAndroidRooter.Services;
 public class MagiskService
 {
     private readonly HttpClient _httpClient;
-    private string _workDir;
+    private readonly string _workDir;
     private const string RepoApi = "https://api.github.com/repos/topjohnwu/Magisk/releases/latest";
+
+    // Cache para versión con TTL de 5 minutos
+    private string? _cachedVersion;
+    private DateTime _versionCacheTime = DateTime.MinValue;
+    private readonly TimeSpan _versionCacheTtl = TimeSpan.FromMinutes(5);
+    private readonly SemaphoreSlim _versionCacheLock = new(1, 1);
+
+    // Control de descarga paralela
+    private Task<bool>? _downloadTask;
+    private readonly SemaphoreSlim _downloadLock = new(1, 1);
+    private CancellationTokenSource? _downloadCts;
 
     public event Action<string>? Log;
     public event Action<double>? Progress;
@@ -23,6 +37,11 @@ public class MagiskService
     public string MagiskDir => Path.Combine(_workDir, "magisk");
     public string? ExtractedBootImg { get; private set; }
     public string? PatchedBootImg { get; private set; }
+
+    /// <summary>
+    /// Indica si hay una descarga en curso.
+    /// </summary>
+    public bool IsDownloading => _downloadTask is { IsCompleted: false };
 
     // Mapeo de ABI de Android → nombre de archivo magiskboot extraído desde el APK
     // En Magisk v24+, los binaries están en lib/$ABI/lib*.so del APK
@@ -54,27 +73,91 @@ public class MagiskService
 
     public async Task<string?> GetLatestVersionAsync()
     {
+        // Cache hit
+        if (_cachedVersion != null && DateTime.UtcNow - _versionCacheTime < _versionCacheTtl)
+        {
+            return _cachedVersion;
+        }
+
+        await _versionCacheLock.WaitAsync();
         try
         {
-            var response = await _httpClient.GetStringAsync(RepoApi);
-            var release = JsonSerializer.Deserialize<GitHubRelease>(response);
-            return release?.TagName;
+            // Double-check after lock
+            if (_cachedVersion != null && DateTime.UtcNow - _versionCacheTime < _versionCacheTtl)
+            {
+                return _cachedVersion;
+            }
+
+            try
+            {
+                var response = await _httpClient.GetStringAsync(RepoApi);
+                var release = JsonSerializer.Deserialize<GitHubRelease>(response);
+                _cachedVersion = release?.TagName;
+                _versionCacheTime = DateTime.UtcNow;
+                return _cachedVersion;
+            }
+            catch
+            {
+                Log?.Invoke("No se pudo obtener la última versión de Magisk.");
+                return null;
+            }
         }
-        catch
+        finally
         {
-            Log?.Invoke("No se pudo obtener la última versión de Magisk.");
-            return null;
+            _versionCacheLock.Release();
         }
     }
 
-    public async Task<bool> DownloadMagiskAsync()
+    /// <summary>
+    /// Inicia o retorna la descarga de Magisk.
+    /// Si ya hay una descarga en curso, retorna esa tarea.
+    /// Si hay binaries válidos, retorna Task.FromResult(true) sin descargar.
+    /// </summary>
+    public Task<bool> DownloadMagiskAsync(CancellationToken ct = default)
+    {
+        // Ya hay binaries válidos → no descargar
+        if (HasBinaries)
+        {
+            return Task.FromResult(true);
+        }
+
+        // Bloquear para evitar múltiples descargas concurrentes
+        if (!_downloadLock.Wait(0))
+        {
+            // Otra descarga en curso, retornar esa tarea
+            return _downloadTask ?? Task.FromResult(false);
+        }
+
+        try
+        {
+            // Double-check dentro del lock
+            if (HasBinaries)
+            {
+                return Task.FromResult(true);
+            }
+            if (_downloadTask is { IsCompleted: false })
+            {
+                return _downloadTask;
+            }
+
+            _downloadCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            _downloadTask = DownloadMagiskInternalAsync(_downloadCts.Token);
+            return _downloadTask;
+        }
+        finally
+        {
+            _downloadLock.Release();
+        }
+    }
+
+    private async Task<bool> DownloadMagiskInternalAsync(CancellationToken ct)
     {
         Directory.CreateDirectory(MagiskDir);
 
         try
         {
             Log?.Invoke("Obteniendo última versión de Magisk desde GitHub...");
-            var response = await _httpClient.GetStringAsync(RepoApi);
+            var response = await _httpClient.GetStringAsync(RepoApi, ct);
             var release = JsonSerializer.Deserialize<GitHubRelease>(response);
             if (release?.Assets == null || release.Assets.Count == 0)
             {
@@ -96,15 +179,15 @@ public class MagiskService
             Log?.Invoke($"Descargando {apkAsset.Name} ({apkAsset.Size / 1024 / 1024} MB)...");
 
             var apkPath = Path.Combine(MagiskDir, "magisk.apk");
-            using (var dlStream = await _httpClient.GetStreamAsync(apkAsset.BrowserDownloadUrl))
+            using (var dlStream = await _httpClient.GetStreamAsync(apkAsset.BrowserDownloadUrl, ct))
             using (var fileStream = File.Create(apkPath))
             {
                 var buffer = new byte[81920];
                 long totalRead = 0;
                 int read;
-                while ((read = await dlStream.ReadAsync(buffer)) > 0)
+                while ((read = await dlStream.ReadAsync(buffer, ct)) > 0)
                 {
-                    await fileStream.WriteAsync(buffer.AsMemory(0, read));
+                    await fileStream.WriteAsync(buffer.AsMemory(0, read), ct);
                     totalRead += read;
                     if (apkAsset.Size > 0)
                         Progress?.Invoke((double)totalRead / apkAsset.Size);
@@ -160,6 +243,11 @@ public class MagiskService
             Log?.Invoke("Binaries de Magisk extraídos correctamente.");
             return true;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            Log?.Invoke("Descarga de Magisk cancelada.");
+            return false;
+        }
         catch (Exception ex)
         {
             Log?.Invoke($"Error descargando Magisk: {ex.Message}");
@@ -168,13 +256,15 @@ public class MagiskService
     }
 
     /// <summary>
+    /// Cancela cualquier descarga en curso.
+    /// </summary>
+    public void CancelDownload()
+    {
+        _downloadCts?.Cancel();
+    }
+
+    /// <summary>
     /// Extrae magiskboot, magiskinit y magisk{32,64} desde el APK de Magisk.
-    ///
-    /// En v24+ los binaries NO están en assets/ sino en lib/$ABI/lib*.so dentro del APK.
-    /// Se renombran al extraer:
-    ///   libmagiskboot.so  →  magiskboot  (o magiskboot32 en armeabi-v7a)
-    ///   libmagiskinit.so  →  magiskinit
-    ///   libmagisk.so      →  magisk64  (arm64-v8a/x86_64) o magisk32 (armeabi-v7a/x86)
     /// </summary>
     private void ExtractBootBinaries(string apkPath)
     {

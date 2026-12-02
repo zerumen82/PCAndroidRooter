@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text;
 using PCAndroidRooter.Services;
 using Xunit;
 
@@ -26,11 +27,22 @@ public class BootImageValidatorTests : IDisposable
         return path;
     }
 
-    private static byte[] MakeBootImage(int size)
+    private static byte[] MakeBootImage(int size, string? fingerprint = null)
     {
         var data = new byte[size];
-        var magic = System.Text.Encoding.ASCII.GetBytes("ANDROID!");
+        var magic = Encoding.ASCII.GetBytes("ANDROID!");
         Array.Copy(magic, data, magic.Length);
+
+        if (fingerprint != null)
+        {
+            // Simular fingerprint en cmdline (offset típico en header v2+)
+            // En boot.img v2+, la cmdline empieza en offset 64 (después de header base)
+            var fpBytes = Encoding.ASCII.GetBytes($"androidboot.fingerprint={fingerprint}\0");
+            if (64 + fpBytes.Length < data.Length)
+            {
+                Array.Copy(fpBytes, 0, data, 64, fpBytes.Length);
+            }
+        }
         return data;
     }
 
@@ -74,5 +86,45 @@ public class BootImageValidatorTests : IDisposable
         var patched = WriteFile("p.img", MakeBootImage(BootImageValidator.BootImageMinSize + 1024));
         var result = BootImageValidator.ValidatePatched(patched, Path.Combine(_dir, "missing.img"));
         Assert.NotEqual(BootImageValidator.ValidationStatus.Valid, result.Status);
+    }
+
+    [Fact]
+    public void ValidateFingerprint_MatchingFingerprint_ReturnsValid()
+    {
+        var fp = "google/redfin/redfin:14/UP1A.231005.007/10750272:user/release-keys";
+        var path = WriteFile("fp_match.img", MakeBootImage(BootImageValidator.BootImageMinSize + 4096, fp));
+        var result = BootImageValidator.ValidateFingerprint(path, fp);
+        Assert.Equal(BootImageValidator.ValidationStatus.Valid, result.Status);
+        Assert.Equal(fp, result.ExtractedFingerprint);
+    }
+
+    [Fact]
+    public void ValidateFingerprint_MismatchedFingerprint_ReturnsFingerprintMismatch()
+    {
+        var fp1 = "google/redfin/redfin:14/UP1A.231005.007/10750272:user/release-keys";
+        var fp2 = "samsung/beyond1/beyond1:13/TP1A.220624.014/10420500:user/release-keys";
+        var path = WriteFile("fp_mismatch.img", MakeBootImage(BootImageValidator.BootImageMinSize + 4096, fp1));
+        var result = BootImageValidator.ValidateFingerprint(path, fp2);
+        Assert.Equal(BootImageValidator.ValidationStatus.FingerprintMismatch, result.Status);
+        Assert.Equal(fp1, result.ExtractedFingerprint);
+    }
+
+    [Fact]
+    public void ValidateFingerprint_NoFingerprintInImage_ReturnsValid()
+    {
+        // Imagen sin fingerprint en header (formato v0/v1)
+        var path = WriteFile("no_fp.img", MakeBootImage(BootImageValidator.BootImageMinSize + 4096, null));
+        var result = BootImageValidator.ValidateFingerprint(path, "any_fingerprint");
+        Assert.Equal(BootImageValidator.ValidationStatus.Valid, result.Status);
+    }
+
+    [Fact]
+    public void ValidateFingerprint_InvalidMagic_ReturnsInvalidMagic()
+    {
+        var data = MakeBootImage(BootImageValidator.BootImageMinSize + 1024, "test_fp");
+        data[0] = (byte)'X';
+        var path = WriteFile("bad_magic_fp.img", data);
+        var result = BootImageValidator.ValidateFingerprint(path, "test_fp");
+        Assert.Equal(BootImageValidator.ValidationStatus.InvalidMagic, result.Status);
     }
 }
