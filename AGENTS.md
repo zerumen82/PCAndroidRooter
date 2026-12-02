@@ -135,6 +135,24 @@ Detalle completo en `.agents/skills/refactor/SKILL.md`.
 - UI: el trabajo de ADB/fastboot va en `Task.Run`. No bloquear el hilo de WPF. No hacer `Thread.Sleep` / `.Wait()` en comandos de la vista.
 - Tests nuevos de política van en `PCAndroidRooter.Tests` y no necesitan dispositivo. `dotnet test PCAndroidRooter.sln` tiene que seguir en verde.
 
+## Versionado visible en la UI
+
+Cada modificación funcional, de UI o de build debe incrementar el número de versión en `PCAndroidRooter.csproj`:
+
+- `Version` (ej. `1.0.1`)
+- `AssemblyInformationalVersion` (misma que `Version`)
+- `FileVersion` y `AssemblyVersion` (`1.0.1.0`)
+
+La versión debe leerse del ensamblado en tiempo de ejecución (`AssemblyInformationalVersionAttribute`) y mostrarse siempre en la ventana principal de la aplicación (junto al título "PC Android Rooter"). Nunca usar valores mágicos hardcodeados en la UI para la versión.
+
+El instalable entregable es el ejecutable standalone `.exe` generado con:
+
+```powershell
+dotnet publish PCAndroidRooter/PCAndroidRooter.csproj -c Release -r win-x64 --self-contained -o out_exe/publish_v<version>
+```
+
+El archivo resultante es `out_exe/publish_v<version>/PCAndroidRooter.exe`. No commitear binarios ni el `.exe` (regla de `.gitignore`).
+
 ## Qué no hacer
 
 - No implementar ni mejorar exploits ADB, Dirty COW, root temporal ni un KernelSU falso.
