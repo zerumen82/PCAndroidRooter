@@ -33,7 +33,8 @@ public static class BootImageValidator
         MagiskNotFound,
         HashMismatch,
         UnknownError,
-        FingerprintMismatch
+        FingerprintMismatch,
+        FingerprintUnavailable
     }
 
     public class ValidationResult
@@ -128,6 +129,13 @@ public static class BootImageValidator
     {
         var result = new ValidationResult();
 
+        if (string.IsNullOrWhiteSpace(expectedFingerprint))
+        {
+            result.Status = ValidationStatus.FingerprintUnavailable;
+            result.Message = "No se proporcionó el fingerprint esperado del dispositivo.";
+            return result;
+        }
+
         if (!File.Exists(filePath))
         {
             result.Status = ValidationStatus.UnknownError;
@@ -151,8 +159,8 @@ public static class BootImageValidator
 
             if (string.IsNullOrEmpty(extracted))
             {
-                result.Status = ValidationStatus.Valid;
-                result.Message = "No se pudo extraer fingerprint del boot.img (formato v0/v1). Se asume que es correcto.";
+                result.Status = ValidationStatus.FingerprintUnavailable;
+                result.Message = "La imagen no contiene un fingerprint verificable; no se puede confirmar que corresponda a la build del dispositivo.";
                 return result;
             }
 

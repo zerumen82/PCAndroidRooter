@@ -50,7 +50,7 @@ public class RootService : RootServiceBase
         {
             Log($"'{method.Name}' no está implementado.");
             Log("  No se ha reiniciado ni modificado el teléfono.");
-            Log("  Para rootear sin borrar datos: bootloader ya desbloqueado + Magisk Patch.");
+            Log("  Para rootear, el bootloader debe estar ya desbloqueado; Magisk modifica la partición de arranque.");
             RaiseMethodStatus(method.Type, RootMethodStatus.NotSupported);
             return RootMethodStatus.NotSupported;
         }

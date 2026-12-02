@@ -111,7 +111,7 @@ public class MagiskServiceTests
     }
 
     [Fact]
-    public void GetLatestVersionAsync_CachesResult()
+    public async Task GetLatestVersionAsync_CachesResult()
     {
         // Arrange
         var service = new MagiskService();
@@ -125,7 +125,7 @@ public class MagiskServiceTests
         cacheTimeField!.SetValue(service, DateTime.UtcNow);
 
         // Act - should use cache, not make HTTP request
-        var result = service.GetLatestVersionAsync().Result;
+        var result = await service.GetLatestVersionAsync();
 
         // Assert
         Assert.Equal("v26.1", result);

@@ -102,7 +102,7 @@ public class MagiskRootService : RootServiceBase
         Log("╚═══════════════════════════════════════════╝");
 
         // Scope de limpieza garantizada: se ejecuta al salir (éxito, fallo, cancelación)
-        using var cleanup = new CleanupScope(serial, _adbService, Log, ct);
+        using var cleanup = new CleanupScope(serial, _adbService, Log);
 
         // Iniciar descarga Magisk EN PARALELO con validación dispositivo/partición
         // (no depende de deviceInfo ni bootPart)
@@ -271,6 +271,12 @@ public class MagiskRootService : RootServiceBase
             LogError("No se pudo extraer boot.img automáticamente.");
             Log($"Se necesita el init_boot.img / boot.img oficial de la build: {extractResult.Fingerprint}");
 
+            if (string.IsNullOrWhiteSpace(extractResult.Fingerprint))
+            {
+                LogError("No se pudo leer el fingerprint del dispositivo. No se usará una imagen oficial sin verificar la build.");
+                return RootMethodStatus.Failed;
+            }
+
             var officialImg = await RequestOfficialBootImageAsync(extractResult.Fingerprint, ct);
             if (string.IsNullOrEmpty(officialImg) || !File.Exists(officialImg))
             {
@@ -291,26 +297,17 @@ public class MagiskRootService : RootServiceBase
             }
 
             // Validar fingerprint de la imagen oficial
-            if (!string.IsNullOrEmpty(extractResult.Fingerprint))
             {
                 Log("  Validando fingerprint de la imagen oficial...");
                 var fpValidation = BootImageValidator.ValidateFingerprint(bootImgLocal, extractResult.Fingerprint);
-                if (fpValidation.Status == BootImageValidator.ValidationStatus.FingerprintMismatch)
+                if (fpValidation.Status != BootImageValidator.ValidationStatus.Valid)
                 {
-                    LogError($"Fingerprint no coincide: {fpValidation.Message}");
-                    Log("  La imagen proporcionada no pertenece a la misma build que el dispositivo.");
+                    LogError($"No se pudo verificar el fingerprint de la imagen: {fpValidation.Message}");
+                    Log("  Se requiere una imagen oficial que corresponda exactamente a la build del dispositivo.");
                     File.Delete(bootImgLocal);
                     return RootMethodStatus.Failed;
                 }
-                else if (fpValidation.Status != BootImageValidator.ValidationStatus.Valid)
-                {
-                    LogWarning($"No se pudo validar fingerprint: {fpValidation.Message}");
-                    Log("  Continuando (la imagen puede ser formato v0/v1 sin fingerprint en header).");
-                }
-                else
-                {
-                    LogOk($"  Fingerprint verificado: {fpValidation.ExtractedFingerprint}");
-                }
+                LogOk($"  Fingerprint verificado: {fpValidation.ExtractedFingerprint}");
             }
         }
         else if (!extractResult.Success)
@@ -687,7 +684,7 @@ public class MagiskRootService : RootServiceBase
             if (!session.TempBootVerified)
             {
                 LogError("La prueba no dio root real (uid=0). NO se graba la partición.");
-                Log("  Un reinicio vuelve al sistema de siempre. Los datos no se han borrado.");
+                Log("  No se flasheó ninguna partición; se volverá al sistema instalado.");
                 RebootBackToInstalledSystem(serial);
                 return RootMethodStatus.Failed;
             }
@@ -710,7 +707,7 @@ public class MagiskRootService : RootServiceBase
     public async Task<RootMethodStatus> OneClickRootAsync(string serial, CancellationToken ct)
     {
         Log("╔═══════════════════════════════════════════╗");
-        Log("║     ROOT AUTOMÁTICO (sin borrar datos)    ║");
+        Log("║     ROOT AUTOMÁTICO (sin desbloquear)    ║");
         Log("╚═══════════════════════════════════════════╝");
         Log("No desbloquea el bootloader. Si está cerrado, se detiene");
         Log("y el teléfono queda como estaba.");
@@ -805,7 +802,7 @@ public class MagiskRootService : RootServiceBase
 
         LogError("El root via Magisk Patch no se completó.");
         Log("  No se intentan métodos experimentales: no rootearían y pueden reiniciar el teléfono.");
-        Log("  Los datos de usuario no se han borrado.");
+        Log("  Este flujo no solicita el borrado de datos ni desbloquea el bootloader.");
         Log($"  Dispositivo: {deviceInfo.Manufacturer} {model}");
         Log($"  Android: {androidVersion}");
         return magiskResult is RootMethodStatus.WaitingDevice or RootMethodStatus.NotSupported
@@ -816,7 +813,7 @@ public class MagiskRootService : RootServiceBase
     public async Task<RootMethodStatus> FastbootBootAsync(string serial, CancellationToken ct)
     {
         // Scope de limpieza garantizada: se ejecuta al salir (éxito, fallo, cancelación)
-        using var cleanup = new CleanupScope(serial, _adbService, Log, ct);
+        using var cleanup = new CleanupScope(serial, _adbService, Log);
 
         // Iniciar descarga Magisk EN PARALELO con validación dispositivo/partición
         var magiskDownloadTask = _magiskService.DownloadMagiskAsync(ct);
@@ -891,6 +888,12 @@ public class MagiskRootService : RootServiceBase
             LogError("No se pudo extraer boot.img automáticamente.");
             Log($"Se necesita el init_boot.img / boot.img oficial de la build: {extractResult.Fingerprint}");
 
+            if (string.IsNullOrWhiteSpace(extractResult.Fingerprint))
+            {
+                LogError("No se pudo leer el fingerprint del dispositivo. No se usará una imagen oficial sin verificar la build.");
+                return RootMethodStatus.Failed;
+            }
+
             var officialImg = await RequestOfficialBootImageAsync(extractResult.Fingerprint, ct);
             if (string.IsNullOrEmpty(officialImg) || !File.Exists(officialImg))
             {
@@ -910,26 +913,17 @@ public class MagiskRootService : RootServiceBase
             }
 
             // Validar fingerprint de la imagen oficial
-            if (!string.IsNullOrEmpty(extractResult.Fingerprint))
             {
                 Log("  Validando fingerprint de la imagen oficial...");
                 var fpValidation = BootImageValidator.ValidateFingerprint(bootImgLocal, extractResult.Fingerprint);
-                if (fpValidation.Status == BootImageValidator.ValidationStatus.FingerprintMismatch)
+                if (fpValidation.Status != BootImageValidator.ValidationStatus.Valid)
                 {
-                    LogError($"Fingerprint no coincide: {fpValidation.Message}");
-                    Log("  La imagen proporcionada no pertenece a la misma build que el dispositivo.");
+                    LogError($"No se pudo verificar el fingerprint de la imagen: {fpValidation.Message}");
+                    Log("  Se requiere una imagen oficial que corresponda exactamente a la build del dispositivo.");
                     File.Delete(bootImgLocal);
                     return RootMethodStatus.Failed;
                 }
-                else if (fpValidation.Status != BootImageValidator.ValidationStatus.Valid)
-                {
-                    LogWarning($"No se pudo validar fingerprint: {fpValidation.Message}");
-                    Log("  Continuando (la imagen puede ser formato v0/v1 sin fingerprint en header).");
-                }
-                else
-                {
-                    LogOk($"  Fingerprint verificado: {fpValidation.ExtractedFingerprint}");
-                }
+                LogOk($"  Fingerprint verificado: {fpValidation.ExtractedFingerprint}");
             }
         }
         else if (!extractResult.Success)
@@ -1202,7 +1196,7 @@ public class MagiskRootService : RootServiceBase
             return RootMethodStatus.Failed;
         }
 
-        LogOk("Root grabado y verificado. Los datos de usuario no se han borrado.");
+        LogOk("Root grabado y verificado. El flujo no desbloqueó el bootloader ni solicitó borrar datos.");
         Log($"  Para volver atrás: Restaurar boot original ({session.OriginalPath}).");
         return RootMethodStatus.Success;
     }

@@ -42,18 +42,18 @@ Ningún backup de esta app lo evita.
 
 Si el bootloader está cerrado confirmado, primero `UnlockBootloaderAsync` (formatea; hace falta backup con archivos de este intento). Si vuelve por ADB y el bootloader figura abierto, siguen con Magisk. Si ya estaba abierto, solo Magisk: extraer `init_boot` o `boot`, parchear, probar si se puede, grabar y comprobar `uid=0`. Guardan el original y saben restaurarlo.
 
-### 2. Zona de peligro (formatea)
+### 2. Desbloqueo (formatea)
 
-`BootloaderUnlock` y `MtkClientUnlock`. No son root. No salen como recomendados. El texto debe decir que **borran el teléfono** y que el backup no salva cuentas, chats ni datos de apps.
+`BootloaderUnlock` y `MtkClientUnlock` son acciones separadas, no root recomendado. Además, el flujo Root puede llegar al desbloqueo mediante `IUnlockDanger` cuando el estado cerrado está confirmado; la confirmación previa debe advertir que formatea. El backup no salva cuentas, chats ni datos de apps.
 
-Un backup no es permiso para formatear. Si esta puerta sigue existiendo, es una decisión explícita del usuario, con confirmación, nunca un paso del root.
+Un backup no es permiso para formatear. El desbloqueo desde Root requiere la confirmación explícita previa del botón Root; un estado desconocido siempre bloquea el flujo.
 
 ## Hecho ya (no deshacerlo)
 
 Commit `594afa0` (`fix: root no longer wipes the phone`):
 
-- One-Click ya no llama a `UnlockBootloaderAsync` ni a `SamsungUnlockFlowAsync`. Si el bootloader no está confirmado, para y no reinicia.
-- Magisk y Fastboot Boot no reinician ni flashean si el bootloader no está confirmado.
+- One-Click entra al recorrido Magisk; este delega en `IUnlockDanger`. Estado cerrado confirmado puede desbloquear y formatear tras el aviso previo; estado desconocido detiene el flujo.
+- Magisk no flashea hasta confirmar bootloader abierto (después del gate cuando aplique). Fastboot Boot no desbloquea y no flashea con estado desconocido.
 - `ExecuteMethodAsync` corta `KernelSU`, `CustomRecovery`, `TemporaryRoot` y `AdbExploit` con `RootSafetyPolicy.IsFakeOrUnsupported` antes de tocar ADB.
 - La UI ya no dice "No perderás datos" en el botón que antes formateaba. Esos cuatro métodos están `NotSupported` y el botón Ejecutar sale deshabilitado (`IsAvailable`).
 - Recomendación: bootloader cerrado → no recomendar nada. Abierto → Magisk.
@@ -69,7 +69,8 @@ Commit `594afa0` (`fix: root no longer wipes the phone`):
 - En `boot`: `fastboot boot`, y solo si `su -c id` muestra `uid=0` se llama a `CommitPatchedBootAsync`. Si la prueba falla, se reinicia al sistema instalado y no se flashea.
 - En `init_boot`: no hay prueba en RAM (arrancaría mal). Se graba solo esa partición, en el mismo paso, si el original es válido y el bootloader está confirmado.
 - Tener la app Magisk instalada no cuenta como root. One-Click solo se salta el proceso si `uid=0`.
-- Sin copia original válida no se reinicia ni se flashea. `MayUnlockDuringRoot` sigue siendo falso: el root no desbloquea.
+- Sin copia original válida no se reinicia ni se flashea. `MayUnlockDuringRoot` es verdadero solo para bootloader cerrado confirmado; ese desbloqueo formatea y requiere el aviso explícito previo.
+- Si se usa una imagen oficial de fallback, solo se acepta cuando el fingerprint esperado del dispositivo está disponible y coincide con uno extraído de la imagen. Si alguno falta, se detiene sin flashear.
 - Botón **Restaurar boot** → `RestoreOriginalBootAsync`. Si el fingerprint se lee y no coincide, no restaura.
 - Samsung sí entra en el root. No tiene fastboot: `adb reboot download`, confirmar con Volumen Arriba (único paso físico) y grabar `BOOT` o `INIT_BOOT` con heimdall (`tools\heimdall.exe`). Sin el interruptor Desbloqueo OEM no se reinicia. Sin heimdall no se entra en Download Mode para flashear.
 - KernelSU, ADB exploit, recovery y root temporal ya no están en la ventana.
@@ -125,7 +126,7 @@ Detalle completo en `.agents/skills/refactor/SKILL.md`.
 
 - No volver a meter unlock, wipe, Download Mode ni MTK dentro de One-Click, Magisk o Fastboot Boot.
 - No flashear si `ParseBootloaderUnlocked` no es `true`.
-- No flashear una imagen sin magic Android válido ni sin evidencia de parche Magisk (`BootImageValidator`).
+- No flashear una imagen sin magic Android válido ni sin evidencia de parche Magisk (`BootImageValidator`). La imagen oficial de fallback debe tener fingerprint verificable coincidente con la build; si falta evidencia, se rechaza.
 - No tratar un backup vacío, viejo o de solo contactos como éxito.
 - No marcar `Success` si el root no se verificó. `WaitingDevice` no es root completado.
 - Batería: fail-closed, lectura fiable ≥ 30 % antes de un flash (`EnsureMinBatteryAsync`).
@@ -137,7 +138,7 @@ Detalle completo en `.agents/skills/refactor/SKILL.md`.
 ## Qué no hacer
 
 - No implementar ni mejorar exploits ADB, Dirty COW, root temporal ni un KernelSU falso.
-- No auto-desbloquear "para poder rootear".
+- No desbloquear con estado desconocido ni omitir la confirmación del borrado. El gate de Root solo desbloquea estado cerrado confirmado tras advertir; Fastboot Boot nunca desbloquea.
 - No decir que el backup actual es una copia del teléfono.
 - No commitear `bin/`, `obj/`, `dist/` (sigue trackeado de antes: no añadir más binarios), `out_exe/`, `mtkclient/` ni `backup/`.
 - No force-push. El remoto es `git@github.com:zerumen82/PCAndroidRooter.git`, rama `main`.

@@ -36,7 +36,7 @@ Refactor → plan aprobado antes de tocar código, **AGENTS.md manda**, revisar 
 
 ### Arquitectura de dos puertas
 1. **Root**: `OneClickRoot` y `MagiskPatch` (recorrido completo). `FastbootBoot` no desbloquea.
-2. **Zona de peligro (formatea)**: `BootloaderUnlock` y `MtkClientUnlock`. No son root, no se recomiendan, siempre con confirmación explícita. Nunca un paso del root.
+2. **Desbloqueo (formatea)**: `BootloaderUnlock` y `MtkClientUnlock` son acciones separadas. Además, `MagiskRootService` puede llegar a `IUnlockDanger.EnsureBootloaderForRootAsync`: si el bootloader cerrado está confirmado, desbloquea y formatea tras el aviso previo. Estado desconocido bloquea el flujo. El backup no recupera cuentas, chats ni datos de apps.
 
 ### Estructura de servicios (paso 6, no deshacer)
 - `MagiskRootService`: todo el recorrido de root. **Prohibido** meter aquí unlock, wipe, Download Mode de desbloqueo ni MTK.
@@ -52,11 +52,12 @@ Refactor → plan aprobado antes de tocar código, **AGENTS.md manda**, revisar 
 - En `init_boot`: sin prueba en RAM; se graba solo esa partición en el mismo paso, con original válido y bootloader confirmado.
 - Tener la app Magisk instalada no cuenta como root: solo `uid=0`.
 - Botón **Restaurar boot** → `RestoreOriginalBootAsync`; no restaura si el fingerprint no coincide.
+- Imagen oficial de fallback: si no hay fingerprint del dispositivo o no puede verificarse la coincidencia exacta con la imagen, el flujo se detiene sin flashear.
 - Samsung: `adb reboot download` + Volumen Arriba, flash con heimdall (`tools\heimdall.exe`). Sin interruptor OEM no se reinicia.
 - Sesión por dispositivo en `boot_sessions/{serial}.json`.
 
 ### Protecciones ya aplicadas (commit `594afa0` + camino Magisk)
-- One-Click ya no llama a `UnlockBootloaderAsync` ni `SamsungUnlockFlowAsync`.
+- One-Click llega al gate de unlock a través del recorrido Magisk y `IUnlockDanger`; bootloader cerrado confirmado puede desbloquearse y formatear tras la confirmación previa. No llama directamente a `SamsungUnlockFlowAsync`.
 - `ExecuteMethodAsync` corta `KernelSU`, `CustomRecovery`, `TemporaryRoot` y `AdbExploit` con `RootSafetyPolicy.IsFakeOrUnsupported`.
 - Esos 4 métodos están `NotSupported` y su botón Ejecutar sale deshabilitado.
 - Recomendación: bootloader cerrado → nada; abierto → Magisk.
@@ -85,7 +86,7 @@ Pasos 1–9 hechos:
 ## Reglas al tocar código
 
 - No meter unlock, wipe, Download Mode ni MTK dentro de One-Click, Magisk o Fastboot Boot.
-- No flashear si `ParseBootloaderUnlocked` no es `true`, ni imágenes sin magic Android válido o sin parche Magisk (`BootImageValidator`).
+- No flashear si `ParseBootloaderUnlocked` no es `true`, ni imágenes sin magic Android válido o sin parche Magisk (`BootImageValidator`). La imagen oficial de fallback requiere fingerprint verificable coincidente; en otro caso, detenerse.
 - No marcar `Success` sin root verificado; `WaitingDevice` no es root completado.
 - Batería fail-closed: lectura fiable ≥ 30 % antes de flash (`EnsureMinBatteryAsync`).
 - Cancelar mata procesos hijos (MTK) y no deja el teléfono en fastboot sin flashear.

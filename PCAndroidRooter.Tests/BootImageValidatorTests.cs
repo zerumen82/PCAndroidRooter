@@ -110,12 +110,20 @@ public class BootImageValidatorTests : IDisposable
     }
 
     [Fact]
-    public void ValidateFingerprint_NoFingerprintInImage_ReturnsValid()
+    public void ValidateFingerprint_NoFingerprintInImage_ReturnsFingerprintUnavailable()
     {
         // Imagen sin fingerprint en header (formato v0/v1)
         var path = WriteFile("no_fp.img", MakeBootImage(BootImageValidator.BootImageMinSize + 4096, null));
         var result = BootImageValidator.ValidateFingerprint(path, "any_fingerprint");
-        Assert.Equal(BootImageValidator.ValidationStatus.Valid, result.Status);
+        Assert.Equal(BootImageValidator.ValidationStatus.FingerprintUnavailable, result.Status);
+    }
+
+    [Fact]
+    public void ValidateFingerprint_EmptyExpectedFingerprint_ReturnsFingerprintUnavailable()
+    {
+        var path = WriteFile("empty_expected.img", MakeBootImage(BootImageValidator.BootImageMinSize + 4096, "device_fp"));
+        var result = BootImageValidator.ValidateFingerprint(path, " ");
+        Assert.Equal(BootImageValidator.ValidationStatus.FingerprintUnavailable, result.Status);
     }
 
     [Fact]

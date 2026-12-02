@@ -1,6 +1,7 @@
 using System;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -43,6 +44,9 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private string _statusText = "Inicializando...";
+
+    [ObservableProperty]
+    private string _appVersion = string.Empty;
 
     [ObservableProperty]
     private string _selectedSerial = string.Empty;
@@ -112,6 +116,20 @@ public partial class MainViewModel : ObservableObject
 
         InitializeMethods();
 
+        // Leer versión del ensamblado para mostrarla en la UI
+        try
+        {
+            var informationalVersion = Assembly.GetExecutingAssembly()
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            AppVersion = !string.IsNullOrWhiteSpace(informationalVersion)
+                ? informationalVersion
+                : Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.0.0";
+        }
+        catch
+        {
+            AppVersion = "1.0.0";
+        }
+
         _adbService.OutputReceived += msg => AppendLog(msg);
         _adbService.ErrorReceived += msg => AppendLog($"[ERROR] {msg}");
         _adbService.CommandExecuting += msg => AppendLog(msg);
@@ -141,8 +159,11 @@ public partial class MainViewModel : ObservableObject
 
         _rootService.RequestOfficialBootImage += async (fingerprint, ct) =>
         {
-            return await Application.Current?.Dispatcher.InvokeAsync(() =>
-                RequestOfficialBootImageFromUser(fingerprint)) ?? string.Empty;
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher is null)
+                return string.Empty;
+
+            return await dispatcher.InvokeAsync(() => RequestOfficialBootImageFromUser(fingerprint));
         };
     }
 
@@ -311,7 +332,7 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        SetRecommended(RootMethodType.MagiskPatch, "Bootloader desbloqueado. Magisk no borra tus datos.");
+        SetRecommended(RootMethodType.MagiskPatch, "Requiere bootloader desbloqueado; modifica el arranque y no solicita desbloquearlo.");
     }
 
     private void SetRecommended(RootMethodType type, string reason)
@@ -586,8 +607,8 @@ public partial class MainViewModel : ObservableObject
                  "NO recupera cuentas, chats, contraseñas ni la mayoría de archivos.\n\n" +
                  "Si quieres conservar los datos, pulsa Cancelar.",
              RootMethodType.MagiskPatch =>
-                 "Se modifica el arranque del teléfono. NO se borran tus datos.\n\n" +
-                 "Si algo sale mal, el teléfono podría no encender hasta restaurar el boot original, que se guarda antes.",
+                 "Si el bootloader está cerrado y se confirma ese estado, Root lo desbloquea y el teléfono se formatea. El backup es parcial y no recupera apps, cuentas ni chats.\n\n" +
+                 "Si ya está desbloqueado, Magisk modifica la partición de arranque sin solicitar un borrado. Un fallo puede impedir el inicio; se guarda el boot original para intentar restaurarlo.",
              RootMethodType.AdbExploit =>
                  "Este método no está implementado. No se modificará el teléfono.",
              RootMethodType.CustomRecovery =>
@@ -595,15 +616,14 @@ public partial class MainViewModel : ObservableObject
              RootMethodType.KernelSU =>
                  "KernelSU no está implementado. No se modificará el teléfono.",
              RootMethodType.OneClickRoot =>
-                 "Solo parchea el boot con Magisk si el bootloader ya está desbloqueado. " +
-                 "No borra tus datos. No desbloquea el bootloader.",
+                     "Si el bootloader está cerrado y se confirma ese estado, Root lo desbloquea y el teléfono se formatea. El backup es parcial y no recupera apps, cuentas ni chats.\n\n" +
+                     "Si ya está desbloqueado, continúa con Magisk. Un fallo puede impedir el inicio; se guarda el boot original para intentar restaurarlo.",
             RootMethodType.TemporaryRoot =>
                 "Root temporal NO disponible en esta versión. " +
                 "Usa 'Desbloquear Bootloader' + 'Magisk Patch' en su lugar.",
          RootMethodType.FastbootBoot =>
-                     "Arrancará el teléfono temporalmente con root. " +
-                     "NO modifica el teléfono permanentemente. " +
-                     "Si algo falla, solo reinicia el teléfono.",
+                     "Arranca temporalmente una imagen parcheada; no flashea una partición. " +
+                     "Si el arranque falla, reinicia al sistema instalado.",
                 RootMethodType.MtkClientUnlock =>
                     "ESTO NO ES ROOT. El desbloqueo MediaTek BORRA TODO el teléfono.\n\n" +
                     "El backup automático no guarda tus datos. Knox, si aplica, se dispara para siempre.\n\n" +
@@ -689,6 +709,22 @@ public partial class MainViewModel : ObservableObject
             _logBuilder.Clear();
             _logLineCount = 0;
             LogText = string.Empty;
+        }
+    }
+
+    [RelayCommand]
+    private void CopyLog()
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(LogText))
+                return;
+            System.Windows.Clipboard.SetText(LogText);
+            AppendLog("[LOG] Copiado al portapapeles.");
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[ERROR] No se pudo copiar el log: {ex.Message}");
         }
     }
 

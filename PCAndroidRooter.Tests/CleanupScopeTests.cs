@@ -25,7 +25,7 @@ public class CleanupScopeTests
             .Returns(new AdbCommandResult { Success = true, Output = "cleanup done" });
 
         // Act
-        using (var cleanup = new RootServiceBase.CleanupScope(serial, mockAdbService.Object, log, ct))
+        using (var cleanup = new RootServiceBase.CleanupScope(serial, mockAdbService.Object, log))
         {
             // Scope active
         }
@@ -55,7 +55,7 @@ public class CleanupScopeTests
             .Returns(new AdbCommandResult { Success = false, Error = "device not found" });
 
         // Act
-        using (var cleanup = new RootServiceBase.CleanupScope(serial, mockAdbService.Object, log, ct))
+        using (var cleanup = new RootServiceBase.CleanupScope(serial, mockAdbService.Object, log))
         {
         }
 
@@ -74,7 +74,7 @@ public class CleanupScopeTests
         var ct = CancellationToken.None;
 
         // Act
-        using (var cleanup = new RootServiceBase.CleanupScope(serial, mockAdbService.Object, log, ct))
+        using (var cleanup = new RootServiceBase.CleanupScope(serial, mockAdbService.Object, log))
         {
         }
 
@@ -94,7 +94,7 @@ public class CleanupScopeTests
         var ct = CancellationToken.None;
 
         // Act
-        using (var cleanup = new RootServiceBase.CleanupScope(serial, null!, log, ct))
+        using (var cleanup = new RootServiceBase.CleanupScope(serial, null!, log))
         {
         }
 
@@ -102,7 +102,7 @@ public class CleanupScopeTests
     }
 
     [Fact]
-    public void CleanupScope_CancellationToken_RegistersDispose()
+    public void CleanupScope_DisposeAfterCancellation_UsesIndependentToken()
     {
         // Arrange
         var mockAdbService = new Mock<AdbService>();
@@ -112,21 +112,19 @@ public class CleanupScopeTests
         var cts = new CancellationTokenSource();
 
         mockAdbService
-            .Setup(x => x.Shell(serial, It.Is<string>(cmd => cmd.Contains("rm -rf /data/local/tmp/magisk")), It.IsAny<int>(), cts.Token))
+            .Setup(x => x.Shell(serial, It.Is<string>(cmd => cmd.Contains("rm -rf /data/local/tmp/magisk")), It.IsAny<int>(), CancellationToken.None))
             .Returns(new AdbCommandResult { Success = true, Output = "cleanup done" });
 
-        // Act
-        RootServiceBase.CleanupScope? cleanup = null;
-        using (cleanup = new RootServiceBase.CleanupScope(serial, mockAdbService.Object, log, cts.Token))
+        // Act: emulate a cancelled root operation unwinding its using scope.
+        using (new RootServiceBase.CleanupScope(serial, mockAdbService.Object, log))
         {
-            // Cancel the token - this should trigger Dispose via Register
             cts.Cancel();
+            Assert.Throws<OperationCanceledException>(() => cts.Token.ThrowIfCancellationRequested());
         }
 
-        // Assert - Dispose should have been called by the registered callback
-        // Note: The using block also calls Dispose, so we expect at least one call
+        // Assert: scope disposal uses a token unaffected by root cancellation.
         mockAdbService.Verify(
-            x => x.Shell(serial, It.Is<string>(cmd => cmd.Contains("rm -rf /data/local/tmp/magisk")), It.IsAny<int>(), cts.Token),
-            Times.AtLeastOnce);
+            x => x.Shell(serial, It.Is<string>(cmd => cmd.Contains("rm -rf /data/local/tmp/magisk")), It.IsAny<int>(), CancellationToken.None),
+            Times.Once);
     }
 }

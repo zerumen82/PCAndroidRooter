@@ -64,34 +64,25 @@ public abstract class RootServiceBase
         private readonly string _serial;
         private readonly AdbService _adbService;
         private readonly Action<string> _log;
-        private readonly CancellationToken _ct;
         private readonly bool _enabled;
-        private bool _disposed;
+        private int _disposed;
 
-        public CleanupScope(string serial, AdbService adbService, Action<string> log, CancellationToken ct = default, bool enabled = true)
+        public CleanupScope(string serial, AdbService adbService, Action<string> log, bool enabled = true)
         {
             _serial = serial;
             _adbService = adbService;
             _log = log;
-            _ct = ct;
             _enabled = enabled && !string.IsNullOrEmpty(serial) && adbService != null;
-
-            if (_enabled)
-            {
-                // Registrar disposal en cancelación
-                ct.Register(() => Dispose());
-            }
         }
 
         public void Dispose()
         {
-            if (!_enabled || _disposed) return;
-            _disposed = true;
+            if (!_enabled || Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
             try
             {
                 const string cleanupCmd = "rm -rf /data/local/tmp/magisk /data/local/tmp/boot_to_patch.img /data/local/tmp/ramdisk.cpio /data/local/tmp/new-boot.img /data/local/tmp/boot_to_patch.img.bak /data/local/tmp/boot_to_patch.img_tmp 2>/dev/null; echo 'cleanup done'";
-                var result = _adbService.Shell(_serial, cleanupCmd, timeoutMs: 15000, ct: _ct);
+                var result = _adbService.Shell(_serial, cleanupCmd, timeoutMs: 15000, ct: CancellationToken.None);
                 if (result.Success)
                 {
                     _log?.Invoke($"  🧹 Limpieza temporal completada en dispositivo");
