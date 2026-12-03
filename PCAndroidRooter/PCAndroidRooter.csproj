@@ -13,10 +13,10 @@
     <StartupObject>PCAndroidRooter.App</StartupObject>
     <ApplicationIcon>Resources\android_capsule_icon.ico</ApplicationIcon>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
-    <Version>1.0.2</Version>
-    <AssemblyInformationalVersion>1.0.2</AssemblyInformationalVersion>
-    <FileVersion>1.0.2.0</FileVersion>
-    <AssemblyVersion>1.0.2.0</AssemblyVersion>
+    <Version>1.0.3</Version>
+    <AssemblyInformationalVersion>1.0.3</AssemblyInformationalVersion>
+    <FileVersion>1.0.3.0</FileVersion>
+    <AssemblyVersion>1.0.3.0</AssemblyVersion>
   </PropertyGroup>
 
   <ItemGroup>
