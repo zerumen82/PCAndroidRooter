@@ -41,6 +41,29 @@ public partial class RootMethod : ObservableObject
     public string RiskLevel { get; set; } = "Bajo";
 
     private RootMethodStatus _status = RootMethodStatus.Ready;
+    private bool _isDevicePresent;
+    private bool _isBatteryBelowMinimum;
+
+    public bool IsBatteryBelowMinimum
+    {
+        get => _isBatteryBelowMinimum;
+        set
+        {
+            if (SetProperty(ref _isBatteryBelowMinimum, value))
+                OnPropertyChanged(nameof(StatusText));
+        }
+    }
+
+    public bool IsDevicePresent
+    {
+        get => _isDevicePresent;
+        set
+        {
+            if (SetProperty(ref _isDevicePresent, value))
+                OnPropertyChanged(nameof(StatusText));
+        }
+    }
+
     public RootMethodStatus Status
     {
         get => _status;
@@ -66,9 +89,13 @@ public partial class RootMethod : ObservableObject
         _ => new SolidColorBrush(Color.FromRgb(0xBB, 0xBB, 0xBB))
     };
 
-    public string StatusText => Status switch
+    public string StatusText => !IsDevicePresent && Status == RootMethodStatus.Ready
+        ? "Sin dispositivo"
+        : IsBatteryBelowMinimum && Status == RootMethodStatus.Ready
+            ? "Batería baja"
+            : Status switch
     {
-        RootMethodStatus.Ready => "Listo",
+        RootMethodStatus.Ready => "Disponible",
         RootMethodStatus.Running => "Ejecutando...",
         RootMethodStatus.Success => "Completado",
         RootMethodStatus.Failed => "Falló",

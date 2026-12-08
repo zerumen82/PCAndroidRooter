@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -7,13 +8,14 @@ namespace PCAndroidRooter;
 
 public partial class App : Application
 {
-    private static readonly string LogDirectory = Path.Combine(
-        AppDomain.CurrentDomain.BaseDirectory, "logs");
+    private Mutex? _upgradeGuard;
+    private static readonly string LogDirectory = AppPaths.LogDirectory;
     private static readonly string CrashLogPath = Path.Combine(
         LogDirectory, $"crash_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.log");
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        _upgradeGuard = new Mutex(false, "PCAndroidRooter.App.UpgradeGuard");
         Directory.CreateDirectory(LogDirectory);
 
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
@@ -22,6 +24,12 @@ public partial class App : Application
 
         CreateIconIfMissing();
         base.OnStartup(e);
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        base.OnExit(e);
+        _upgradeGuard?.Dispose();
     }
 
     private void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
@@ -171,7 +179,7 @@ public partial class App : Application
         DrawPixel(pixels, 7, 3, 0, 0, 0, 255); // Android green eyes
         DrawPixel(pixels, 9, 3, 0, 0, 0, 255);
         // Capsule (red)
-        DrawRectangle(pixels, 7, 10, 2, 3, 255, 60, 60, 255);
+        DrawRectangle(pixels, 7, 10, 2, 3, 255, 80, 80, 255);
 
         return pixels;
     }

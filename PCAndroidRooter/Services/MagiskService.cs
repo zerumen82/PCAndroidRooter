@@ -65,7 +65,7 @@ public class MagiskService
 
     public MagiskService()
     {
-        _workDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "magisk_work");
+        _workDir = AppPaths.MagiskWorkDirectory;
         _httpClient = new HttpClient();
         _httpClient.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("PCAndroidRooter", "1.0"));
         _httpClient.Timeout = TimeSpan.FromMinutes(10);

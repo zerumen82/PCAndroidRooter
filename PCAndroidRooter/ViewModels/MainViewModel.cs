@@ -21,12 +21,12 @@ public partial class MainViewModel : ObservableObject
     private readonly DeviceDetectionService _detectionService;
     private readonly RootService _rootService;
      private CancellationTokenSource? _rootCts;
+    private readonly Queue<string> _recentRootErrors = new();
     private bool _detectionPausedForSamsungUnlock;
     private readonly StringBuilder _logBuilder = new();
     private const int MaxLogLines = 500;
     private int _logLineCount;
-    private static readonly string LogDirectory = Path.Combine(
-        AppDomain.CurrentDomain.BaseDirectory, "logs");
+    private static readonly string LogDirectory = AppPaths.LogDirectory;
     private static readonly string LogFilePath = Path.Combine(
         LogDirectory, $"root_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.log");
     private static readonly object LogLock = new();
@@ -36,11 +36,34 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private bool _isAdbReady;
 
+    partial void OnIsAdbReadyChanged(bool value) => OnPropertyChanged(nameof(CanStartAutomaticRoot));
+
     [ObservableProperty]
     private bool _isDeviceConnected;
 
+    partial void OnIsDeviceConnectedChanged(bool value) => OnPropertyChanged(nameof(CanStartAutomaticRoot));
+
     [ObservableProperty]
     private bool _isRooting;
+
+    partial void OnIsRootingChanged(bool value) => OnPropertyChanged(nameof(CanStartAutomaticRoot));
+
+    [ObservableProperty]
+    private AutomaticRootAction _automaticRootDecision = AutomaticRootAction.NoDevice;
+
+    partial void OnAutomaticRootDecisionChanged(AutomaticRootAction value) => OnPropertyChanged(nameof(CanStartAutomaticRoot));
+
+    [ObservableProperty]
+    private string _automaticRootHeading = "Conecta un teléfono Android";
+
+    [ObservableProperty]
+    private string _automaticRootExplanation = "La app detectará el modelo y comprobará qué paso puede ofrecer.";
+
+    [ObservableProperty]
+    private string _automaticRootButtonText = "Root automático";
+
+    public bool CanStartAutomaticRoot => IsAdbReady && IsDeviceConnected && !IsRooting &&
+        AutomaticRootDecision is AutomaticRootAction.Magisk or AutomaticRootAction.UnlockThenMagisk;
 
     [ObservableProperty]
     private string _statusText = "Inicializando...";
@@ -55,6 +78,8 @@ public partial class MainViewModel : ObservableObject
     {
         if (!string.IsNullOrEmpty(value) && IsDeviceConnected)
         {
+            ClearDeviceInfo();
+            SetAutomaticRootLoading();
             _ = LoadDeviceInfoAsync(value);
         }
     }
@@ -83,6 +108,17 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private string _deviceBattery = "---";
 
+    public bool IsBatteryBelowMinimum =>
+        int.TryParse(DeviceBattery.Trim().TrimEnd('%'), out var battery) &&
+        battery < RootSafetyPolicy.MinimumBatteryPercent;
+
+    partial void OnDeviceBatteryChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsBatteryBelowMinimum));
+        foreach (var method in RootMethods)
+            method.IsBatteryBelowMinimum = IsBatteryBelowMinimum;
+    }
+
     [ObservableProperty]
     private string _deviceAbi = "---";
 
@@ -96,7 +132,16 @@ public partial class MainViewModel : ObservableObject
     private bool _isDeviceRooted;
 
     [ObservableProperty]
-    private bool _bootloaderUnlocked;
+    private bool? _bootloaderUnlocked;
+
+    public string BootloaderStateText => BootloaderUnlocked switch
+    {
+        true => "Desbloqueado",
+        false => "Bloqueado",
+        null => "Desconocido"
+    };
+
+    partial void OnBootloaderUnlockedChanged(bool? value) => OnPropertyChanged(nameof(BootloaderStateText));
 
     [ObservableProperty]
     private string _connectionStatus = "Desconectado";
@@ -122,12 +167,12 @@ public partial class MainViewModel : ObservableObject
             var informationalVersion = Assembly.GetExecutingAssembly()
                 .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
             AppVersion = !string.IsNullOrWhiteSpace(informationalVersion)
-                ? informationalVersion
-                : Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.0.0";
+                ? informationalVersion.Split('+')[0]
+                : Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "Versión desconocida";
         }
         catch
         {
-            AppVersion = "1.0.0";
+            AppVersion = "Versión desconocida";
         }
 
         _adbService.OutputReceived += msg => AppendLog(msg);
@@ -145,7 +190,17 @@ public partial class MainViewModel : ObservableObject
 
         _rootService.LogUpdated += msg =>
         {
-            Application.Current?.Dispatcher.Invoke(() => AppendLog(msg));
+            Application.Current?.Dispatcher.Invoke(() =>
+            {
+                if (IsRooting && (msg.Contains("[ERROR]", StringComparison.Ordinal) ||
+                                  msg.StartsWith("ERROR:", StringComparison.OrdinalIgnoreCase)))
+                {
+                    _recentRootErrors.Enqueue(msg.Trim());
+                    if (_recentRootErrors.Count > 3)
+                        _recentRootErrors.Dequeue();
+                }
+                AppendLog(msg);
+            });
         };
 
         _rootService.MethodStatusChanged += (type, status) =>
@@ -172,7 +227,7 @@ public partial class MainViewModel : ObservableObject
         RootMethods.Add(new RootMethod
         {
             Name = "One-Click Root",
-            Description = "Intenta automáticamente todos los métodos",
+            Description = "Ejecuta el recorrido Magisk con las comprobaciones de seguridad",
             FriendlyName = " Root Automático",
             FriendlyDescription = "Si el bootloader está cerrado, lo desbloquea (borra el teléfono) y luego instala Magisk. Si ya está abierto, solo instala Magisk.",
             Type = RootMethodType.OneClickRoot,
@@ -205,10 +260,10 @@ public partial class MainViewModel : ObservableObject
         });
         RootMethods.Add(new RootMethod
         {
-            Name = "Fastboot Boot (seguro)",
+            Name = "Fastboot Boot",
             Description = "Arranque temporal sin flashear (requiere bootloader desbloqueado)",
-            FriendlyName = "Arranque Temporal (seguro)",
-            FriendlyDescription = "No modifica el teléfono. Si algo falla, solo reinicia.",
+            FriendlyName = "Arranque temporal",
+            FriendlyDescription = "Prueba una imagen en RAM sin grabar particiones; requiere bootloader abierto.",
             Type = RootMethodType.FastbootBoot,
             Icon = "\uE7BA",
             Difficulty = "Media",
@@ -229,6 +284,8 @@ public partial class MainViewModel : ObservableObject
         });
 
         // Smart recommendation will be set when device is detected
+        foreach (var method in RootMethods)
+            method.IsDevicePresent = false;
     }
 
     public async Task InitializeAsync()
@@ -262,6 +319,8 @@ public partial class MainViewModel : ObservableObject
         }
 
         IsDeviceConnected = devices.Count > 0;
+        foreach (var method in RootMethods)
+            method.IsDevicePresent = IsDeviceConnected;
 
         if (devices.Count > 0 && !devices.Contains(SelectedSerial))
         {
@@ -276,6 +335,8 @@ public partial class MainViewModel : ObservableObject
         if (devices.Count > 0)
         {
             StatusText = "Dispositivo detectado. Cargando información...";
+            if (SelectedSerial == previousSerial)
+                SetAutomaticRootLoading();
             // Si la selección cambió arriba, el setter ya cargó; no duplicar la carga.
             if (SelectedSerial == previousSerial)
                 _ = LoadDeviceInfoAsync(SelectedSerial);
@@ -283,6 +344,7 @@ public partial class MainViewModel : ObservableObject
         else
         {
             ClearDeviceInfo();
+            ShowAutomaticRootGuidance(null);
             StatusText = "Esperando dispositivo...";
         }
     }
@@ -292,6 +354,7 @@ public partial class MainViewModel : ObservableObject
         if (string.IsNullOrEmpty(serial)) return;
 
         var info = await _adbService.GetDeviceInfoAsync(serial);
+        if (!IsDeviceConnected || SelectedSerial != serial) return;
         if (info != null)
         {
             DeviceModel = info.Model;
@@ -305,7 +368,7 @@ public partial class MainViewModel : ObservableObject
             IsDeviceRooted = info.IsRooted;
             BootloaderUnlocked = info.BootloaderUnlocked;
             AppendLog($"Dispositivo detectado: {info.Manufacturer} {info.Model} (Android {info.AndroidVersion})");
-            AppendLog($"Root: {(info.IsRooted ? "✓ CON ROOT" : "✗ Sin root")} | Bootloader: {(info.BootloaderUnlocked ? "Desbloqueado" : "Bloqueado")}");
+            AppendLog($"Root: {(info.IsRooted ? "✓ CON ROOT" : "✗ Sin root verificado")} | Bootloader: {BootloaderStateText}");
             StatusText = IsDeviceRooted ? "✓ Dispositivo con root detectado" : "Dispositivo listo para rootear";
 
             // Smart recommendation
@@ -318,30 +381,60 @@ public partial class MainViewModel : ObservableObject
         // Clear all recommendations first
         foreach (var method in RootMethods)
             method.IsRecommended = false;
-
-        if (info.IsRooted)
-        {
-            StatusText = "✓ Este dispositivo ya tiene root. No necesitas hacer nada.";
-            return;
-        }
-
-        // Bootloader cerrado: rootear implica formatear. No recomendar nada que borre.
-        if (!info.BootloaderUnlocked)
-        {
-            StatusText = "Bootloader bloqueado. No se recomienda rootear: desbloquearlo borraría tus datos.";
-            return;
-        }
-
-        SetRecommended(RootMethodType.MagiskPatch, "Requiere bootloader desbloqueado; modifica el arranque y no solicita desbloquearlo.");
+        ShowAutomaticRootGuidance(info);
+        if (AutomaticRootDecision == AutomaticRootAction.Magisk)
+            SetRecommended(RootMethodType.OneClickRoot);
     }
 
-    private void SetRecommended(RootMethodType type, string reason)
+    private void SetRecommended(RootMethodType type)
     {
         var method = RootMethods.FirstOrDefault(m => m.Type == type);
         if (method != null)
         {
             method.IsRecommended = true;
         }
+    }
+
+    private void SetAutomaticRootLoading()
+    {
+        foreach (var method in RootMethods)
+            method.IsRecommended = false;
+        AutomaticRootDecision = AutomaticRootAction.NoDevice;
+        AutomaticRootHeading = "Móvil detectado; leyendo datos...";
+        AutomaticRootExplanation = "Comprobando modelo, batería, root y bootloader antes de elegir el recorrido.";
+        AutomaticRootButtonText = "Comprobando...";
+    }
+
+    private void ShowAutomaticRootGuidance(DeviceInfo? info)
+    {
+        if (info == null)
+            foreach (var method in RootMethods)
+                method.IsRecommended = false;
+        AutomaticRootDecision = RootSafetyPolicy.ChooseAutomaticRootAction(info, MagiskRootService.HeimdallAvailable());
+        AutomaticRootHeading = info == null
+            ? "Conecta un teléfono Android"
+            : $"{info.Manufacturer} {info.Model}";
+        AutomaticRootButtonText = AutomaticRootDecision switch
+        {
+            AutomaticRootAction.Magisk => "Iniciar root automático",
+            AutomaticRootAction.UnlockThenMagisk => "Root automático (BORRA DATOS)",
+            AutomaticRootAction.AlreadyRooted => "Root ya verificado",
+            _ => "Root no disponible"
+        };
+        AutomaticRootExplanation = AutomaticRootDecision switch
+        {
+            AutomaticRootAction.NoDevice => "Conecta y autoriza el móvil por USB para comprobar el siguiente paso.",
+            AutomaticRootAction.DeviceUnknown => "No se pudo identificar el modelo con seguridad. Revisa la conexión USB y actualiza la detección.",
+            AutomaticRootAction.AlreadyRooted => "El móvil ya respondió con uid=0. No hace falta repetir el root.",
+            AutomaticRootAction.BatteryUnknown => $"No se puede leer la batería. Se exige al menos {RootSafetyPolicy.MinimumBatteryPercent}% antes de continuar.",
+            AutomaticRootAction.BatteryLow => $"Batería {info?.BatteryLevel}: cárgala hasta al menos {RootSafetyPolicy.MinimumBatteryPercent}%.",
+            AutomaticRootAction.BootloaderUnknown => "No se pudo confirmar el bootloader. No se desbloquea ni se flashea a ciegas.",
+            AutomaticRootAction.MissingSamsungTool => "Este Samsung necesita Heimdall para grabar el arranque. Falta la herramienta; no se inicia Root.",
+            AutomaticRootAction.Magisk => "Bootloader abierto: candidato a Magisk. La app comprobará la compatibilidad de la imagen de arranque de este modelo y verificará uid=0. No necesita desbloquear.",
+            AutomaticRootAction.UnlockThenMagisk => "Bootloader cerrado: no hay root que conserve los datos. Continuar exige desbloquear y BORRA el teléfono. El soporte de desbloqueo de este modelo se comprobará durante el proceso; puede fallar. El backup parcial no recupera apps, cuentas ni chats.",
+            _ => "No hay un recorrido disponible."
+        };
+        StatusText = AutomaticRootExplanation;
     }
 
     private void ClearDeviceInfo()
@@ -355,7 +448,7 @@ public partial class MainViewModel : ObservableObject
         DeviceSecurityPatch = "---";
         DeviceRam = "---";
         IsDeviceRooted = false;
-        BootloaderUnlocked = false;
+        BootloaderUnlocked = null;
     }
 
     [RelayCommand]
@@ -382,10 +475,22 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
+        if ((method.Type is RootMethodType.OneClickRoot or RootMethodType.MagiskPatch) &&
+            !CanStartAutomaticRoot)
+        {
+            AppendLog($"Root detenido: {AutomaticRootExplanation}");
+            return;
+        }
+        if (method.Type == RootMethodType.FastbootBoot && AutomaticRootDecision != AutomaticRootAction.Magisk)
+        {
+            AppendLog($"Arranque temporal detenido: {AutomaticRootExplanation}");
+            return;
+        }
+
         // Cerrado o no confirmado: el root desbloquea, y eso formatea. Un solo aviso.
         bool isOneClick = method.Type == RootMethodType.OneClickRoot;
         var includesUnlock = isOneClick || method.Type == RootMethodType.MagiskPatch;
-        if (includesUnlock && !BootloaderUnlocked)
+        if (includesUnlock && BootloaderUnlocked != true)
         {
             var wipe = MessageBox.Show(
                 "El bootloader no figura como desbloqueado.\n\n" +
@@ -402,7 +507,7 @@ public partial class MainViewModel : ObservableObject
                 return;
             }
         }
-        else if (method.Type == RootMethodType.FastbootBoot && !BootloaderUnlocked)
+        else if (method.Type == RootMethodType.FastbootBoot && BootloaderUnlocked != true)
         {
             MessageBox.Show(
                 "El arranque temporal necesita el bootloader ya desbloqueado.\n\n" +
@@ -437,6 +542,7 @@ public partial class MainViewModel : ObservableObject
         }
 
         IsRooting = true;
+        _recentRootErrors.Clear();
         _rootCts = new CancellationTokenSource();
         _detectionService.Pause();
 
@@ -448,6 +554,8 @@ public partial class MainViewModel : ObservableObject
                 _rootCts.Token);
             status = await ResolveReadyToCommitAsync(status, SelectedSerial, _rootCts.Token);
             AppendLog($"Método '{method.Name}' finalizado con estado: {status}");
+            if (status == RootMethodStatus.Failed)
+                AppendRecentRootErrors();
         }
         finally
         {
@@ -469,7 +577,13 @@ public partial class MainViewModel : ObservableObject
 
         if (IsRooting) return;
 
-        if (!BootloaderUnlocked)
+        if (!CanStartAutomaticRoot)
+        {
+            AppendLog($"Root automático detenido: {AutomaticRootExplanation}");
+            return;
+        }
+
+        if (BootloaderUnlocked != true)
         {
             var wipe = MessageBox.Show(
                 "El bootloader no figura como desbloqueado.\n\n" +
@@ -494,6 +608,7 @@ public partial class MainViewModel : ObservableObject
 
         // Execute directly without any prompt
         IsRooting = true;
+        _recentRootErrors.Clear();
         _rootCts = new CancellationTokenSource();
         _detectionService.Pause();
 
@@ -529,7 +644,8 @@ public partial class MainViewModel : ObservableObject
             {
                 AppendLog("");
                 AppendLog("El root automático no pudo completarse.");
-                AppendLog("Revisa la consola para más detalles.");
+                AppendRecentRootErrors();
+                StatusText = "Root falló. Revisa los errores del intento en la consola.";
             }
         }
         finally
@@ -550,6 +666,19 @@ public partial class MainViewModel : ObservableObject
         return await Task.Run(() => _rootService.CommitPatchedBootAsync(serial, token), token);
     }
 
+    private void AppendRecentRootErrors()
+    {
+        if (_recentRootErrors.Count == 0)
+        {
+            AppendLog("No se registró un motivo concreto. Revisa el log completo.");
+            return;
+        }
+
+        AppendLog("Últimos errores registrados durante este intento:");
+        foreach (var error in _recentRootErrors)
+            AppendLog($"  {error}");
+    }
+
     [RelayCommand]
     private async Task RestoreOriginalBoot()
     {
@@ -559,7 +688,7 @@ public partial class MainViewModel : ObservableObject
             return;
         }
         if (IsRooting) return;
-        if (!BootloaderUnlocked)
+        if (BootloaderUnlocked != true)
         {
             MessageBox.Show(
                 "El bootloader no está confirmado como desbloqueado.\n\nNo se restaura nada.",

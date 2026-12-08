@@ -2,12 +2,58 @@ using PCAndroidRooter.Models;
 
 namespace PCAndroidRooter.Services;
 
+public enum AutomaticRootAction
+{
+    NoDevice,
+    DeviceUnknown,
+    AlreadyRooted,
+    BatteryUnknown,
+    BatteryLow,
+    BootloaderUnknown,
+    MissingSamsungTool,
+    Magisk,
+    UnlockThenMagisk
+}
+
 /// <summary>
 /// Qué se puede ejecutar sin borrar el teléfono.
 /// Desbloquear el bootloader hace un factory reset: no forma parte del root.
 /// </summary>
 public static class RootSafetyPolicy
 {
+    public const int MinimumBatteryPercent = 30;
+
+    /// <summary>
+    /// Decide el siguiente paso visible sin ejecutar comandos. Los gates de
+    /// unlock, imagen y flash siguen verificándose durante el recorrido real.
+    /// </summary>
+    public static AutomaticRootAction ChooseAutomaticRootAction(DeviceInfo? device, bool samsungFlashToolAvailable = false)
+    {
+        if (device == null) return AutomaticRootAction.NoDevice;
+        if (device.IsRooted) return AutomaticRootAction.AlreadyRooted;
+        if (!AdbService.IsValidSerial(device.Serial) ||
+            string.IsNullOrWhiteSpace(device.Manufacturer) ||
+            string.IsNullOrWhiteSpace(device.Model) ||
+            device.Manufacturer.Equals("Desconocido", StringComparison.OrdinalIgnoreCase) ||
+            device.Model.Equals("Desconocido", StringComparison.OrdinalIgnoreCase))
+            return AutomaticRootAction.DeviceUnknown;
+
+        var batteryText = device.BatteryLevel.Trim().TrimEnd('%');
+        if (!int.TryParse(batteryText, out var battery) || battery is < 0 or > 100)
+            return AutomaticRootAction.BatteryUnknown;
+        if (battery < MinimumBatteryPercent) return AutomaticRootAction.BatteryLow;
+
+        if (device.BootloaderUnlocked == null) return AutomaticRootAction.BootloaderUnknown;
+        if (device.Manufacturer.Equals("samsung", StringComparison.OrdinalIgnoreCase) &&
+            !samsungFlashToolAvailable) return AutomaticRootAction.MissingSamsungTool;
+
+        return device.BootloaderUnlocked switch
+        {
+            true => AutomaticRootAction.Magisk,
+            false => AutomaticRootAction.UnlockThenMagisk,
+            null => AutomaticRootAction.BootloaderUnknown
+        };
+    }
     /// <summary>
     /// Métodos que la UI ofrecía como root y que no lo son
     /// (o que reiniciaban el teléfono sin rootear).
@@ -75,6 +121,22 @@ public static class RootSafetyPolicy
     /// Desconocido: no se desbloquea.
     /// </summary>
     public static bool MayUnlockDuringRoot(bool? bootloaderUnlocked) => bootloaderUnlocked == false;
+
+    /// <summary>
+    /// Algunos bootloaders exigen una credencial del fabricante. En ese caso
+    /// cambiar de variante fastboot no evita el requisito.
+    /// </summary>
+    public static bool UnlockRequiresCredential(string? response)
+    {
+        if (string.IsNullOrWhiteSpace(response)) return false;
+
+        return response.Contains("password failed", StringComparison.OrdinalIgnoreCase) ||
+            response.Contains("password required", StringComparison.OrdinalIgnoreCase) ||
+            response.Contains("unlock password", StringComparison.OrdinalIgnoreCase) ||
+            response.Contains("unlock code", StringComparison.OrdinalIgnoreCase) ||
+            response.Contains("unlock key", StringComparison.OrdinalIgnoreCase) ||
+            response.Contains("unlock token", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>
     /// Grabar solo si el bootloader está confirmado, hay original válido,

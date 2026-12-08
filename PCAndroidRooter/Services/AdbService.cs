@@ -32,8 +32,12 @@ namespace PCAndroidRooter.Services;
     // Allowlist regex for general remote file paths (backup/restore): absolute, no shell metacharacters
     // Incluye '~' porque las rutas APK usan /data/app/~~xxxx==/pkg-yy==/base.apk
     private static readonly Regex ValidRemoteFilePathRegex = new(
-        @"^/[A-Za-z0-9._\-=/+~ ]+$",
+        @"^/[\p{L}\p{M}\p{N}._\-=/+~ @()]+$",
         RegexOptions.Compiled);
+    private static readonly Regex AdbTransferProgressRegex = new(
+        @"^(?:[^\r\n]+:\s*)?\d+ files? (?:pulled|pushed), \d+ skipped\.(?:\s.*)?$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private int _reportedNoDevices;
 
     /// <summary>
     /// Valida que un serial number sea seguro para usar en comandos ADB
@@ -83,6 +87,16 @@ namespace PCAndroidRooter.Services;
         !path.Contains('\0') &&
         path.StartsWith("/", StringComparison.Ordinal) &&
         ValidRemoteFilePathRegex.IsMatch(path);
+
+    internal static bool IsAdbTransferProgress(string line) =>
+        AdbTransferProgressRegex.IsMatch(StripAnsi(line).Trim());
+
+    internal static string? ParseFastbootDeviceLine(string line)
+    {
+        var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length >= 2 && parts[1] == "fastboot" &&
+            (parts[0] == "?" || IsValidSerial(parts[0])) ? parts[0] : null;
+    }
 
     /// <summary>
     /// Valida que un nombre de paquete Android sea seguro para usar en comandos shell.
@@ -205,43 +219,11 @@ namespace PCAndroidRooter.Services;
 
                 OutputReceived?.Invoke("Extrayendo platform-tools...");
 
-                // Extraer a un staging temporal y validar ANTES de borrar la instalación
-                // actual: así un ZIP corrupto no deja la app sin adb/fastboot.
-                var stagingRoot = Path.Combine(Path.GetTempPath(), $"pt-staging-{Guid.NewGuid():N}");
-                try
-                {
-                    using (var zip = ZipFile.OpenRead(tempZip))
-                    {
-                        if (zip.Entries.Count == 0)
-                            throw new InvalidDataException("El ZIP está vacío.");
-                    }
-
-                    ZipFile.ExtractToDirectory(tempZip, stagingRoot, overwriteFiles: true);
-
-                    var stagedToolsDir = Path.Combine(stagingRoot, "platform-tools");
-                    if (!File.Exists(Path.Combine(stagedToolsDir, "adb.exe")) ||
-                        !File.Exists(Path.Combine(stagedToolsDir, "fastboot.exe")))
-                        throw new InvalidDataException("El ZIP no contiene platform-tools/adb.exe y fastboot.exe.");
-
-                    if (Directory.Exists(extractDir))
-                        Directory.Delete(extractDir, recursive: true);
-                    Directory.Move(stagedToolsDir, extractDir);
-
-                    _adbPath = Path.Combine(extractDir, "adb.exe");
-                    _fastbootPath = Path.Combine(extractDir, "fastboot.exe");
-
-                    OutputReceived?.Invoke("Platform-tools instalados correctamente.");
-                    return;
-                }
-                finally
-                {
-                    try
-                    {
-                        if (Directory.Exists(stagingRoot))
-                            Directory.Delete(stagingRoot, recursive: true);
-                    }
-                    catch { /* staging en Temp — ignorar */ }
-                }
+                InstallPlatformToolsArchive(tempZip, extractDir);
+                _adbPath = Path.Combine(extractDir, "adb.exe");
+                _fastbootPath = Path.Combine(extractDir, "fastboot.exe");
+                OutputReceived?.Invoke("Platform-tools instalados correctamente.");
+                return;
             }
             catch (Exception ex)
             {
@@ -263,6 +245,57 @@ namespace PCAndroidRooter.Services;
         }
     }
 
+    /// <summary>Valida el ZIP y reemplaza las herramientas sin cruzar unidades ni perder la copia anterior.</summary>
+    internal static void InstallPlatformToolsArchive(string zipPath, string destination)
+    {
+        var target = Path.GetFullPath(destination);
+        var parent = Path.GetDirectoryName(target) ?? throw new InvalidDataException("Ruta de platform-tools inválida.");
+        Directory.CreateDirectory(parent);
+        var stagingRoot = Path.Combine(parent, $".pt-staging-{Guid.NewGuid():N}");
+        var previous = Path.Combine(parent, $".pt-previous-{Guid.NewGuid():N}");
+
+        try
+        {
+            using (var zip = ZipFile.OpenRead(zipPath))
+            {
+                if (zip.Entries.Count == 0)
+                    throw new InvalidDataException("El ZIP está vacío.");
+            }
+            ZipFile.ExtractToDirectory(zipPath, stagingRoot);
+            var stagedTools = Path.Combine(stagingRoot, "platform-tools");
+            if (!File.Exists(Path.Combine(stagedTools, "adb.exe")) ||
+                !File.Exists(Path.Combine(stagedTools, "fastboot.exe")))
+                throw new InvalidDataException("El ZIP no contiene platform-tools/adb.exe y fastboot.exe.");
+
+            var hadPrevious = Directory.Exists(target);
+            if (hadPrevious) Directory.Move(target, previous);
+            try
+            {
+                Directory.Move(stagedTools, target);
+            }
+            catch
+            {
+                if (hadPrevious && !Directory.Exists(target))
+                    Directory.Move(previous, target);
+                throw;
+            }
+
+            if (hadPrevious)
+            {
+                try { Directory.Delete(previous, recursive: true); }
+                catch { /* la instalación válida ya está activa; conservar la copia antigua */ }
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(stagingRoot))
+            {
+                try { Directory.Delete(stagingRoot, recursive: true); }
+                catch { /* staging no activo; no ocultar el error principal */ }
+            }
+        }
+    }
+
     private static string CalculateFileSha256(string filePath)
     {
         using var sha256 = System.Security.Cryptography.SHA256.Create();
@@ -271,9 +304,9 @@ namespace PCAndroidRooter.Services;
         return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
     }
 
-    public AdbCommandResult ExecuteAdb(string arguments, bool dispatchOutput = true, CancellationToken ct = default, int timeoutMs = 15000)
+    public AdbCommandResult ExecuteAdb(string arguments, bool dispatchOutput = true, CancellationToken ct = default, int timeoutMs = 15000, bool reportCommand = true)
     {
-        return ExecuteBinary(_adbPath, arguments, dispatchOutput, ct, timeoutMs: timeoutMs);
+        return ExecuteBinary(_adbPath, arguments, dispatchOutput, ct, timeoutMs: timeoutMs, reportCommand: reportCommand);
     }
 
      public AdbCommandResult ExecuteFastboot(string arguments, bool dispatchOutput = true, CancellationToken ct = default, int timeoutMs = 15000)
@@ -281,7 +314,7 @@ namespace PCAndroidRooter.Services;
          return ExecuteBinary(_fastbootPath, arguments, dispatchOutput, ct, Encoding.UTF8, timeoutMs);
      }
 
-     private AdbCommandResult ExecuteBinary(string binaryPath, string arguments, bool dispatchOutput = true, CancellationToken ct = default, Encoding? outputEncoding = null, int timeoutMs = 15000)
+     private AdbCommandResult ExecuteBinary(string binaryPath, string arguments, bool dispatchOutput = true, CancellationToken ct = default, Encoding? outputEncoding = null, int timeoutMs = 15000, bool reportCommand = true)
      {
          var result = new AdbCommandResult();
 
@@ -294,7 +327,8 @@ namespace PCAndroidRooter.Services;
          }
 
          var binaryName = Path.GetFileNameWithoutExtension(binaryPath);
-         CommandExecuting?.Invoke($"> {binaryName} {arguments}");
+         if (reportCommand)
+             CommandExecuting?.Invoke($"> {binaryName} {arguments}");
 
          try
          {
@@ -354,6 +388,8 @@ namespace PCAndroidRooter.Services;
                             clean.StartsWith("* daemon started successfully", StringComparison.Ordinal) ||
                             clean.StartsWith("daemon started successfully", StringComparison.Ordinal))
                             Application.Current?.Dispatcher.InvokeAsync(() => OutputReceived?.Invoke(e.Data));
+                        else if (IsAdbTransferProgress(clean))
+                            Application.Current?.Dispatcher.InvokeAsync(() => OutputReceived?.Invoke(clean));
                         else
                             Application.Current?.Dispatcher.InvokeAsync(() => ErrorReceived?.Invoke(e.Data));
                     }
@@ -409,7 +445,7 @@ namespace PCAndroidRooter.Services;
 
     public List<string> GetConnectedDevices()
      {
-         var result = ExecuteAdb("devices -l", dispatchOutput: false, timeoutMs: 5000);
+         var result = ExecuteAdb("devices -l", dispatchOutput: false, timeoutMs: 5000, reportCommand: false);
          if (!result.Success)
          {
              Debug.WriteLine($"[ADB] devices -l falló: {result.Error}");
@@ -453,7 +489,10 @@ namespace PCAndroidRooter.Services;
             OutputReceived?.Invoke("⚠ Dispositivo detectado pero OFFLINE. Prueba a reconectar el cable USB.");
 
         var hasEntries = lines.Length > 1;
-        if (!hasEntries && !foundUnauthorized && !foundOffline)
+        if (devices.Count > 0)
+            Interlocked.Exchange(ref _reportedNoDevices, 0);
+        if (!hasEntries && !foundUnauthorized && !foundOffline &&
+            Interlocked.Exchange(ref _reportedNoDevices, 1) == 0)
         {
             OutputReceived?.Invoke("ℹ No se detectan dispositivos. Asegúrate de:");
             OutputReceived?.Invoke("   1. Depuración USB activada en Opciones de desarrollador");
@@ -475,12 +514,9 @@ namespace PCAndroidRooter.Services;
 
         foreach (var line in lines)
         {
-            if (line.Trim().Contains("fastboot"))
-            {
-                var serial = line.Split('\t', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
-                if (!string.IsNullOrEmpty(serial))
-                    devices.Add(serial.Trim());
-            }
+            var serial = ParseFastbootDeviceLine(line);
+            if (serial != null)
+                devices.Add(serial);
         }
 
         return devices;
@@ -524,34 +560,11 @@ namespace PCAndroidRooter.Services;
             }
         }
 
-        var isRooted = false;
-
-        var whichSu = await Task.Run(() =>
-            ExecuteAdb($"-s {serial} shell which su"));
-        if (whichSu.Success && !string.IsNullOrWhiteSpace(whichSu.Output))
-        {
-            var suTest = await Task.Run(() =>
-                ExecuteAdb($"-s {serial} shell su -c id"));
-            isRooted = suTest.Success && suTest.Output.Contains("uid=0");
-        }
-
-        if (!isRooted)
-        {
-            var magiskCheck = await Task.Run(() =>
-                ExecuteAdb($"-s {serial} shell pm list packages 2>/dev/null | grep -i magisk"));
-            if (magiskCheck.Success && !string.IsNullOrWhiteSpace(magiskCheck.Output))
-                isRooted = true;
-        }
-
-        if (!isRooted)
-        {
-            var adbRoot = await Task.Run(() =>
-                ExecuteAdb($"-s {serial} root"));
-            if (adbRoot.Success && adbRoot.Output.Contains("adbd is already running as root"))
-                isRooted = true;
-        }
-
-        info.IsRooted = isRooted;
+        // La presencia del paquete Magisk o del binario su no demuestra root.
+        // En un móvil sin root, "su: not found" es un resultado esperado de la
+        // comprobación y no un fallo de conexión que deba alarmar en la consola.
+        var suTest = await Task.Run(() => ExecuteAdb($"-s {serial} shell su -c id", dispatchOutput: false));
+        info.IsRooted = suTest.Success && RootSafetyPolicy.OutputShowsRootUid(suTest.Output);
 
         // No usar sys.oem_unlock_allowed: es el toggle de desarrollador, no el
         // bootloader. Confundirlos hacía que el root borrara el teléfono sin aviso.
@@ -567,7 +580,7 @@ namespace PCAndroidRooter.Services;
             vbmeta.Success ? vbmeta.Output : null,
             flashLocked.Success ? flashLocked.Output : null,
             verifiedBoot.Success ? verifiedBoot.Output : null,
-            otherLocked.Success ? otherLocked.Output : null) == true;
+            otherLocked.Success ? otherLocked.Output : null);
 
         var ramResult = await Task.Run(() =>
                 ExecuteAdb($"-s {serial} shell cat /proc/meminfo"));

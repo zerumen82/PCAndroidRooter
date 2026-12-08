@@ -16,6 +16,7 @@
             <SolidColorBrush x:Key="SurfaceHighlightBrush" Color="#2D2D2D" />
             <SolidColorBrush x:Key="TextSecondaryBrush" Color="#B0BEC5" />
             <SolidColorBrush x:Key="AccentDarkBrush" Color="#4527A0" />
+            <SolidColorBrush x:Key="RootButtonTextBrush" Color="#311B92" />
 
             <Style TargetType="TextBlock" x:Key="SectionTitle">
                 <Setter Property="FontSize" Value="18" />

@@ -7,6 +7,55 @@ namespace PCAndroidRooter.Tests;
 public class RootSafetyPolicyTests
 {
     [Theory]
+    [InlineData(true, true, "70%", AutomaticRootAction.AlreadyRooted)]
+    [InlineData(false, true, "70%", AutomaticRootAction.Magisk)]
+    [InlineData(false, false, "70%", AutomaticRootAction.UnlockThenMagisk)]
+    [InlineData(false, null, "70%", AutomaticRootAction.BootloaderUnknown)]
+    [InlineData(false, true, "20%", AutomaticRootAction.BatteryLow)]
+    [InlineData(false, false, "Desconocido", AutomaticRootAction.BatteryUnknown)]
+    [InlineData(false, true, "101%", AutomaticRootAction.BatteryUnknown)]
+    public void AutomaticRootAction_UsesConfirmedStateAndBattery(
+        bool rooted, bool? unlocked, string battery, AutomaticRootAction expected)
+    {
+        var device = new DeviceInfo
+        {
+            Serial = "ABC123",
+            Manufacturer = "HUAWEI",
+            Model = "ANE-LX1",
+            IsRooted = rooted,
+            BootloaderUnlocked = unlocked,
+            BatteryLevel = battery
+        };
+
+        Assert.Equal(expected, RootSafetyPolicy.ChooseAutomaticRootAction(device));
+    }
+
+    [Fact]
+    public void AutomaticRootAction_RequiresIdentifiedDevice()
+    {
+        Assert.Equal(AutomaticRootAction.NoDevice, RootSafetyPolicy.ChooseAutomaticRootAction(null));
+        Assert.Equal(AutomaticRootAction.DeviceUnknown, RootSafetyPolicy.ChooseAutomaticRootAction(
+            new DeviceInfo { Serial = "ABC123", Manufacturer = "Desconocido", Model = "ANE-LX1", BatteryLevel = "70%", BootloaderUnlocked = true }));
+    }
+
+    [Theory]
+    [InlineData(true, AutomaticRootAction.Magisk)]
+    [InlineData(false, AutomaticRootAction.MissingSamsungTool)]
+    public void AutomaticRootAction_SamsungRequiresFlashTool(bool heimdallAvailable, AutomaticRootAction expected)
+    {
+        var device = new DeviceInfo
+        {
+            Serial = "SAMSUNG123",
+            Manufacturer = "samsung",
+            Model = "SM-TEST",
+            BatteryLevel = "80%",
+            BootloaderUnlocked = true
+        };
+
+        Assert.Equal(expected, RootSafetyPolicy.ChooseAutomaticRootAction(device, heimdallAvailable));
+    }
+
+    [Theory]
     [InlineData(RootMethodType.KernelSU)]
     [InlineData(RootMethodType.CustomRecovery)]
     [InlineData(RootMethodType.TemporaryRoot)]
@@ -84,6 +133,20 @@ public class RootSafetyPolicyTests
         Assert.Equal(expected, RootSafetyPolicy.MayUnlockDuringRoot(unlocked));
     }
 
+    [Theory]
+    [InlineData("FAILED (remote: 'check password failed!')", true)]
+    [InlineData("FAILED (remote: 'Unlock code required')", true)]
+    [InlineData("FAILED (remote: 'Invalid unlock key')", true)]
+    [InlineData("FAILED (remote: 'unlock token required')", true)]
+    [InlineData("FAILED (remote: 'Command not allowed')", false)]
+    [InlineData("FAILED (remote: 'flashing unlock is not allowed')", false)]
+    [InlineData("fastboot: error: Command failed", false)]
+    [InlineData(null, false)]
+    public void UnlockRequiresCredential_RecognizesGenericFastbootRejections(string? response, bool expected)
+    {
+        Assert.Equal(expected, RootSafetyPolicy.UnlockRequiresCredential(response));
+    }
+
     [Fact]
     public void MayFlashPermanent_RequiresEvidenceConfirmAndEitherTempRootOrInitBoot()
     {
@@ -158,6 +221,7 @@ public class RootSafetyPolicyTests
     [Theory]
     [InlineData("uid=0(root) gid=0(root)", true)]
     [InlineData("package:com.topjohnwu.magisk", false)]
+    [InlineData("adbd is already running as root", false)]
     [InlineData("", false)]
     public void OutputShowsRootUid_IgnoresMagiskPackageName(string output, bool expected)
     {

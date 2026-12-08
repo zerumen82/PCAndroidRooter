@@ -49,13 +49,13 @@ public class UnlockDangerService : RootServiceBase, IUnlockDanger
         if (!int.TryParse(raw, out var battery))
         {
             LogError($"No se pudo leer el nivel de batería ({deviceInfo?.BatteryLevel ?? "sin datos"}).");
-            Log("  Se requiere batería ≥ 30% para no apagarse a mitad del proceso.");
+            Log($"  Se requiere batería ≥ {RootSafetyPolicy.MinimumBatteryPercent}% para no apagarse a mitad del proceso.");
             Log("  Revisa la conexión ADB/USB y el teléfono, y reintenta.");
             return false;
         }
-        if (battery < 30)
+        if (battery < RootSafetyPolicy.MinimumBatteryPercent)
         {
-            LogError($"Batería insuficiente ({battery}%). Mínimo requerido: 30%.");
+            LogError($"Batería insuficiente ({battery}%). Mínimo requerido: {RootSafetyPolicy.MinimumBatteryPercent}%.");
             Log("  Conecta el cargador antes de continuar para evitar apagado durante el flash.");
             return false;
         }
@@ -131,8 +131,7 @@ public class UnlockDangerService : RootServiceBase, IUnlockDanger
     public static string CreateFreshBackupDirectory(string serial)
     {
         var dir = Path.Combine(
-            AppDomain.CurrentDomain.BaseDirectory,
-            "backup",
+            AppPaths.BackupDirectory,
             AdbService.SanitizeSerialForPath(serial),
             DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
         Directory.CreateDirectory(dir);
@@ -150,6 +149,20 @@ public class UnlockDangerService : RootServiceBase, IUnlockDanger
         Log("═══════════════════════════════════════════");
         Log("ADVERTENCIA: Esto borrará TODOS los datos del dispositivo.");
         Log("Se intenta un backup parcial antes. Si no copia nada, se cancela y no se reinicia.");
+
+        // También protege la acción avanzada: un estado desconocido nunca
+        // autoriza entrar en fastboot para intentar un desbloqueo.
+        var bootloaderState = AdbService.ParseBootloaderUnlocked(_adbService.CheckBootloaderUnlock(serial).Output);
+        if (bootloaderState == null)
+        {
+            LogError("Estado del bootloader desconocido. No se desbloquea ni se reinicia el teléfono.");
+            return RootMethodStatus.Failed;
+        }
+        if (bootloaderState == true)
+        {
+            LogOk("El bootloader ya está abierto; no se repite el desbloqueo.");
+            return RootMethodStatus.Success;
+        }
 
         var manufacturer = _adbService.ExecuteAdb($"-s {serial} shell getprop ro.product.manufacturer").Output.Trim().ToLowerInvariant();
         Log($" Fabricante detectado: {manufacturer}");
@@ -271,9 +284,10 @@ public class UnlockDangerService : RootServiceBase, IUnlockDanger
         var fastbootReady = _adbService.WaitForFastbootDevice(serial, 30, ct);
         if (!fastbootReady)
         {
-            Log("ERROR: No se detecta el dispositivo en modo fastboot.");
-            Log("  Asegúrate de: conexión USB directa, drivers instalados,");
-            Log("  modo bootloader activado (Volumen- + Encendido).");
+            LogError("El teléfono no apareció en fastboot. No se envió ningún comando de desbloqueo.");
+            Log("  Comprueba en Administrador de dispositivos si Fastboot tiene el error 28: falta su controlador USB.");
+            Log("  Desconecta el USB y mantén solo Encendido más de 15 segundos para volver a Android.");
+            Log("  No selecciones Unlock Bootloader. No repitas Root hasta que fastboot devices detecte el teléfono.");
             _adbService.RestartAdb();
             return RootMethodStatus.Failed;
         }
@@ -300,7 +314,10 @@ public class UnlockDangerService : RootServiceBase, IUnlockDanger
         if (unlockResult.Success)
             goto UnlockSuccess;
 
-        Log($"  Respuesta: {unlockResult.Output.Trim()}");
+        var failureText = $"{unlockResult.Output}\n{unlockResult.Error}".Trim();
+        Log($"  Respuesta: {failureText}");
+        if (RootSafetyPolicy.UnlockRequiresCredential(failureText))
+            goto UnlockRejected;
 
         Log("  Método 2: fastboot flashing unlock...");
         Log("  ⚠ REVISA LA PANTALLA DEL TELÉFONO — posible confirmación requerida");
@@ -309,37 +326,21 @@ public class UnlockDangerService : RootServiceBase, IUnlockDanger
         if (unlockResult.Success)
             goto UnlockSuccess;
 
-        Log($"  Respuesta: {unlockResult.Output.Trim()}");
+        failureText = $"{unlockResult.Output}\n{unlockResult.Error}".Trim();
+        Log($"  Respuesta: {failureText}");
 
-        Log("  Método 3: fastboot flashing unlock_critical...");
-
-        unlockResult = _adbService.ExecuteFastboot($"-s {serial} flashing unlock_critical", timeoutMs: 120000);
-        if (unlockResult.Success)
-            goto UnlockSuccess;
-
-        Log($"  Respuesta: {unlockResult.Output.Trim()}");
-
-        Log("\nMÉTODOS ADICIONALES (según fabricante):");
-
-        Log($"  Para Xiaomi: fastboot -s {serial} oem unlock");
-        Log("    Necesitas desbloquear la cuenta Mi antes en: https://en.miui.com/unlock/");
-        Log($"    Luego en fastboot: fastboot -s {serial} oem unlock");
-
-        Log($"  Para Huawei: suele requerir código de desbloqueo por solicitud a Huawei");
-        Log("    Huawei no soporta desbloqueo oficial en muchos modelos nuevos.");
-
-        Log($"  Para Motorola: fastboot -s {serial} oem unlock [código]");
-        Log("    Solicita código en: https://motorola-global-portal.custhelp.com/app/standalone/bootloader/reveal");
-
-        Log($"  Para Sony: fastboot -s {serial} oem unlock 0x[clave]");
-        Log("    Solicita código a Sony; algunos modelos pueden usar: fastboot flashing unlock");
-
-        Log($"  Para OnePlus/Nothing: fastboot -s {serial} oem unlock");
-        Log("    Si pide confirmación, acepta con Vol+ y Encendido");
-
-        Log("\n  Si tu dispositivo mostró un mensaje en pantalla, ");
-        Log("  confírmalo con las teclas de volumen y el botón de encendido.");
-        Log("  Luego vuelve a ejecutar este método.");
+    UnlockRejected:
+        if (RootSafetyPolicy.UnlockRequiresCredential(failureText))
+        {
+            LogError("El bootloader exige una clave o código de desbloqueo que esta app no puede generar.");
+            Log("  No se intentan otras variantes sin una credencial válida.");
+        }
+        else
+        {
+            LogError("El bootloader rechazó los comandos de desbloqueo.");
+        }
+        Log("  Consulta los requisitos oficiales de desbloqueo para el fabricante y modelo.");
+        Log("  No repitas Root hasta resolver el rechazo: el backup parcial no protege de un borrado.");
 
         _adbService.FastbootReboot(serial);
         _adbService.RestartAdb();
@@ -678,7 +679,7 @@ public class UnlockDangerService : RootServiceBase, IUnlockDanger
         try
         {
             Log("    Exportando contactos...");
-            var contactsResult = _adbService.ExecuteAdb($"-s {serial} shell \"content query --uri content://contacts/phones/ --projection display_name:number\"");
+            var contactsResult = _adbService.ExecuteAdb($"-s {serial} shell \"content query --uri content://contacts/phones/ --projection display_name:number\"", dispatchOutput: false);
             if (contactsResult.Success && !string.IsNullOrWhiteSpace(contactsResult.Output))
             {
                 var contactsFile = Path.Combine(backupDir, "contacts.txt");

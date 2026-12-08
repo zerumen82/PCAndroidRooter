@@ -1,0 +1,14 @@
+# Pendientes y límites
+
+- El backup de APK y fotos es parcial (`Take(50)`, `head`); no autoriza ni revierte un factory reset.
+- La verificación de root y flash con teléfono real requiere un dispositivo propio compatible y autorización específica. Las pruebas sin dispositivo no demuestran root completado.
+- No se reactivan exploits, root temporal, KernelSU falso ni los métodos muertos enumerados en `AGENTS.md`.
+- El instalador no incluye Heimdall ni MTKClient si sus binarios no están disponibles y aprobados; sus flujos permanecen sujetos a sus comprobaciones actuales.
+- El Inno Setup 7 instalado indica «Non-commercial use only» al compilar. Antes de usar este proceso para distribución comercial se necesita resolver su licencia.
+- El fallo real de detección fastboot del intento del 06/12/2026 puede depender del controlador USB, cable/puerto o serial presentado por el bootloader. La versión 1.0.6 mejora el parser y el diagnóstico, pero requiere comprobación con el teléfono antes de afirmar que el recorrido continúa.
+- Los logs generados antes de 1.0.6 pueden incluir nombres y números de contactos; conservarlos como datos sensibles hasta que el usuario decida si quiere borrarlos.
+- La guía automática 1.0.7 identifica modelo/fabricante y usa estado confirmado, batería y herramienta Samsung para presentar un candidato; no existe un catálogo verificado por modelo. La compatibilidad de imagen, partición y transporte se valida durante el recorrido y puede detenerlo sin root. No afirmar soporte de un modelo solo por aparecer en la UI.
+- En el intento real del HUAWEI ANE-LX1, Windows mostró `Fastboot2.0` con código 28 para `USB\VID_18D1&PID_D00D`. El usuario autorizó instalar el controlador extraído de HiSuite oficial; `oem407.inf` coincide exactamente y `fastboot devices` reconoció el teléfono. Esto verifica el transporte fastboot, pero no garantiza que el bootloader de este modelo acepte desbloqueo ni que el root termine con éxito.
+- La captura visual de prueba 1.0.8 se hizo con una ventana oculta; el texto del botón es visible, pero el estado del overlay «OPERACIÓN EN CURSO» requiere una comprobación presencial adicional si el usuario sigue viéndolo sin una operación activa.
+- El intento del 07/12/2026 confirmó transporte fastboot, pero `oem unlock` devolvió `Command not allowed` y `flashing unlock` devolvió `check password failed!`; al volver a Android el bootloader seguía cerrado. La política genérica 1.0.9 detiene el flujo ante un requisito de credencial, pero su comportamiento con un teléfono real queda pendiente de verificación sin provocar un borrado.
+- La guía automática 1.0.7 identifica modelo/fabricante y usa estado confirmado, batería y herramienta Samsung para presentar un candidato; no existe un catálogo verificado por modelo. La compatibilidad de imagen, partición y transporte se valida durante el recorrido y puede detenerlo sin root. No afirmar soporte de un modelo solo por aparecer en la UI.

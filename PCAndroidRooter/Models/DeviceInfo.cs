@@ -11,7 +11,7 @@ public class DeviceInfo
     public bool IsRecovery { get; set; }
     public bool IsFastboot { get; set; }
     public bool IsAuthorized { get; set; }
-    public bool BootloaderUnlocked { get; set; }
+    public bool? BootloaderUnlocked { get; set; }
     public bool IsRooted { get; set; }
     public string BatteryLevel { get; set; } = "Desconocido";
     public string Abi { get; set; } = "Desconocido";

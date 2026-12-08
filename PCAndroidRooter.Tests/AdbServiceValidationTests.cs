@@ -56,6 +56,9 @@ public class AdbServiceValidationTests
     [InlineData("/data/app/~~AbC1==/com.example.app-XYZ==/base.apk", true)]
     [InlineData("/sdcard/DCIM/Camera/photo_001.jpg", true)]
     [InlineData("/sdcard/My Documents/report final.pdf", true)]
+    [InlineData("/sdcard/Download/Contratación_Contrat@.pdf", true)]
+    [InlineData("/sdcard/Download/Informe (1).pdf", true)]
+    [InlineData("/sdcard/WhatsApp/Currículo.pdf", true)]
     [InlineData("/sdcard/WhatsApp/Databases/msgstore.db", true)]
     [InlineData("/data/data/com.android.providers.telephony/databases/mmssms.db", true)]
     [InlineData("/storage/emulated/0/Download/file.zip", true)]
@@ -71,9 +74,29 @@ public class AdbServiceValidationTests
     [InlineData("sdcard/file.txt", false)]
     [InlineData("", false)]
     [InlineData("/sdcard/file\nname.jpg", false)]
+    [InlineData("/sdcard/file\"name.jpg", false)]
     public void IsValidRemoteFilePath_AllowsBackupPaths_BlocksTraversal(string path, bool expected)
     {
         Assert.Equal(expected, AdbService.IsValidRemoteFilePath(path));
+    }
+
+    [Theory]
+    [InlineData("/sdcard/photo.jpg: 1 file pulled, 0 skipped. 15.7 MB/s (797188 bytes in 0.048s)", true)]
+    [InlineData("adb: error: failed to stat remote object", false)]
+    [InlineData("permission denied: 1 file pulled", false)]
+    public void IsAdbTransferProgress_DistinguishesSuccessfulProgressFromErrors(string line, bool expected)
+    {
+        Assert.Equal(expected, AdbService.IsAdbTransferProgress(line));
+    }
+
+    [Theory]
+    [InlineData("ABC123\tfastboot", "ABC123")]
+    [InlineData("ABC123 fastboot", "ABC123")]
+    [InlineData("ABC123\tdevice", null)]
+    [InlineData("", null)]
+    public void ParseFastbootDeviceLine_AcceptsTabOrSpaceSeparators(string line, string? expected)
+    {
+        Assert.Equal(expected, AdbService.ParseFastbootDeviceLine(line));
     }
 
     [Theory]

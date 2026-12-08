@@ -262,7 +262,7 @@ public class MagiskRootService : RootServiceBase
         // ════════════════════════════════════════════════════
         Log("\nPASO 4: Extrayendo boot.img del dispositivo...");
         var bootImgLocal = Path.Combine(_magiskService.MagiskDir, "boot.img");
-        var bootImgBackup = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+        var bootImgBackup = Path.Combine(AppPaths.BootImagesDirectory,
             $"boot_original_{AdbService.SanitizeFileName(deviceInfo.Model)}_{DateTime.Now:yyyyMMdd_HHmmss}.img");
 
         var extractResult = await _adbService.ExtractBootImgAsync(serial, bootPart, bootImgLocal, ct);
@@ -336,6 +336,7 @@ public class MagiskRootService : RootServiceBase
         // Guardar backup del original
         try
         {
+            Directory.CreateDirectory(AppPaths.BootImagesDirectory);
             File.Copy(bootImgLocal, bootImgBackup, overwrite: true);
             LogOk($"  Backup del boot original guardado en: {bootImgBackup}");
         }
@@ -542,7 +543,8 @@ public class MagiskRootService : RootServiceBase
         // PASO 8: Descargar boot.img parcheado al PC
         // ════════════════════════════════════════════════════
         Log("\nPASO 8: Descargando boot.img parcheado...");
-        var patchedImgLocal = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+        Directory.CreateDirectory(AppPaths.BootImagesDirectory);
+        var patchedImgLocal = Path.Combine(AppPaths.BootImagesDirectory,
             $"magisk_patched_{AdbService.SanitizeFileName(deviceInfo.Model)}_{DateTime.Now:yyyyMMdd_HHmmss}.img");
 
         // Solo new-boot.img: boot_to_patch.img es el ORIGINAL SIN PARCHAR —
@@ -707,10 +709,10 @@ public class MagiskRootService : RootServiceBase
     public async Task<RootMethodStatus> OneClickRootAsync(string serial, CancellationToken ct)
     {
         Log("╔═══════════════════════════════════════════╗");
-        Log("║     ROOT AUTOMÁTICO (sin desbloquear)    ║");
+        Log("║            ROOT AUTOMÁTICO               ║");
         Log("╚═══════════════════════════════════════════╝");
-        Log("No desbloquea el bootloader. Si está cerrado, se detiene");
-        Log("y el teléfono queda como estaba.");
+        Log("Si el bootloader está cerrado y se confirma el desbloqueo, se borran los datos.");
+        Log("Si el estado es desconocido, se detiene sin desbloquear ni flashear.");
         Log("");
 
         // ── FASE 0: Verificar ADB ──
@@ -802,7 +804,7 @@ public class MagiskRootService : RootServiceBase
 
         LogError("El root via Magisk Patch no se completó.");
         Log("  No se intentan métodos experimentales: no rootearían y pueden reiniciar el teléfono.");
-        Log("  Este flujo no solicita el borrado de datos ni desbloquea el bootloader.");
+        Log("  Si se autorizó y completó un desbloqueo, los datos del teléfono se borraron.");
         Log($"  Dispositivo: {deviceInfo.Manufacturer} {model}");
         Log($"  Android: {androidVersion}");
         return magiskResult is RootMethodStatus.WaitingDevice or RootMethodStatus.NotSupported
@@ -1018,7 +1020,8 @@ public class MagiskRootService : RootServiceBase
         ct.ThrowIfCancellationRequested();
 
         Log("\nPASO 7: Descargando boot.img parcheado...");
-        var patchedImgLocal = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "magisk_patched_boot.img");
+        Directory.CreateDirectory(AppPaths.BootImagesDirectory);
+        var patchedImgLocal = Path.Combine(AppPaths.BootImagesDirectory, "magisk_patched_boot.img");
         var pulled = await _adbService.ExecuteAdbRawAsync(serial, "/data/local/tmp/new-boot.img", patchedImgLocal, ct);
         if (!pulled)
         {
@@ -1330,6 +1333,8 @@ public class MagiskRootService : RootServiceBase
         return RootMethodStatus.Success;
     }
 
+    internal static bool HeimdallAvailable() => FindHeimdall() != null;
+
     private static string? FindHeimdall()
     {
         var beside = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tools", "heimdall.exe");
@@ -1425,43 +1430,18 @@ public class MagiskRootService : RootServiceBase
 
     private static BootSession? LoadBootSession(string serial)
     {
-        var path = BootSessionPath(serial);
-        if (!File.Exists(path)) return null;
-        return System.Text.Json.JsonSerializer.Deserialize<BootSession>(File.ReadAllText(path));
+        return BootSessionStore.Load(serial, AppPaths.DataDirectory,
+            new[] { AppDomain.CurrentDomain.BaseDirectory,
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) });
     }
 
     private static string BootSessionPath(string serial) =>
-        Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "boot_sessions",
+        Path.Combine(AppPaths.BootSessionsDirectory,
             AdbService.SanitizeSerialForPath(serial) + ".json");
 
     private bool DetectIfRooted(string serial)
     {
-        // Test 1: which su
-        var whichSu = _adbService.ExecuteAdb($"-s {serial} shell which su");
-        if (whichSu.Success && !string.IsNullOrWhiteSpace(whichSu.Output) && !whichSu.Output.Contains("not found"))
-        {
-            // Test 2: su -c id (actual root verification)
-            var suId = _adbService.ExecuteAdb($"-s {serial} shell su -c id");
-            if (suId.Success && (suId.Output.Contains("uid=0") || suId.Output.Contains("root")))
-                return true;
-        }
-
-        // Test 3: Magisk Manager installed
-        var magiskCheck = _adbService.ExecuteAdb($"-s {serial} shell pm list packages 2>/dev/null | grep -i magisk");
-        if (magiskCheck.Success && !string.IsNullOrWhiteSpace(magiskCheck.Output))
-        {
-            // Verify it's actually a package name (not just an error message)
-            var hasPackageName = magiskCheck.Output.Split('\n')
-                .Any(l => l.Trim().Replace("package:", "").StartsWith("com.topjohnwu.magisk") ||
-                          l.Trim().Replace("package:", "").StartsWith("eu.chainfire.supersu"));
-            if (hasPackageName) return true;
-        }
-
-        // Test 4: adb root
-        var adbRoot = _adbService.ExecuteAdb($"-s {serial} root");
-        if (adbRoot.Success && adbRoot.Output.Contains("already running as root"))
-            return true;
-
-        return false;
+        var suId = _adbService.ExecuteAdb($"-s {serial} shell su -c id");
+        return suId.Success && RootSafetyPolicy.OutputShowsRootUid(suId.Output);
     }
 }

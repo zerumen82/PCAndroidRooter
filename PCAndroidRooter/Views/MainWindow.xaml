@@ -10,6 +10,7 @@
         MinWidth="900" MinHeight="600"
         TextElement.FontFamily="{DynamicResource MaterialDesignBodyFont}"
         Background="{DynamicResource MaterialDesignPaper}"
+        TextElement.Foreground="#F5F5F5"
         WindowStartupLocation="CenterScreen"
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Ideal"
@@ -37,7 +38,7 @@
             <RowDefinition Height="200" />
         </Grid.RowDefinitions>
 
-        <!-- â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• HEADER â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• -->
+        <!-- ═══════════════════ HEADER ═══════════════════ -->
         <Border Grid.Row="0" Background="{DynamicResource PrimaryHueMidBrush}" Padding="20,12">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -84,14 +85,14 @@
             </Grid>
         </Border>
 
-        <!-- â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• MAIN CONTENT â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• -->
+        <!-- ═══════════════════ MAIN CONTENT ═══════════════════ -->
         <Grid Grid.Row="1" Margin="16,12,16,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="320" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ LEFT PANEL: Device + Info â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
+            <!-- ────────── LEFT PANEL: Device + Info ────────── -->
             <Border Grid.Column="0" CornerRadius="8" BorderThickness="1"
                     BorderBrush="{DynamicResource MaterialDesignDivider}" Padding="16" Margin="0,0,8,0">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -118,16 +119,18 @@
                                     Style="{StaticResource MaterialDesignFlatButton}" Padding="8,4" Margin="0,0,4,4">
                                 <materialDesign:PackIcon Kind="Usb" Width="18" Height="18" />
                             </Button>
-                            <Button Command="{Binding RefreshDeviceCommand}" ToolTip="Actualizar informaciÃ³n"
+                            <Button Command="{Binding RefreshDeviceCommand}" ToolTip="Actualizar información"
                                     Style="{StaticResource MaterialDesignFlatButton}" Padding="8,4" Margin="0,0,4,4">
                                 <materialDesign:PackIcon Kind="Refresh" Width="18" Height="18" />
                             </Button>
                             <Button Command="{Binding RebootDeviceCommand}" ToolTip="Reiniciar dispositivo"
-                                    Style="{StaticResource MaterialDesignFlatButton}" Padding="8,4" Margin="0,0,4,4">
+                                    Style="{StaticResource MaterialDesignFlatButton}" Padding="8,4" Margin="0,0,4,4"
+                                    IsEnabled="{Binding IsDeviceConnected}">
                                 <materialDesign:PackIcon Kind="Restart" Width="18" Height="18" />
                             </Button>
                             <Button Command="{Binding RebootBootloaderCommand}" ToolTip="Reiniciar a bootloader"
-                                    Style="{StaticResource MaterialDesignFlatButton}" Padding="8,4" Margin="0,0,4,4">
+                                    Style="{StaticResource MaterialDesignFlatButton}" Padding="8,4" Margin="0,0,4,4"
+                                    IsEnabled="{Binding IsDeviceConnected}">
                                 <materialDesign:PackIcon Kind="DeveloperBoard" Width="18" Height="18" />
                             </Button>
                         </WrapPanel>
@@ -140,8 +143,8 @@
                         <Border CornerRadius="6" Background="#1E88E5" Padding="12,10" Margin="0,0,0,12"
                                 Visibility="{Binding IsDeviceConnected, Converter={StaticResource BoolToVis}}">
                             <StackPanel>
-                                <TextBlock Text="ðŸ’¡ Â¿QuÃ© es el root?" FontWeight="Bold" Foreground="White" FontSize="12" Margin="0,0,0,4"/>
-                                <TextBlock Text="El root te da control total sobre tu telÃ©fono. Puedes eliminar apps que no se pueden borrar, personalizar el sistema y hacer backups completos."
+                                <TextBlock Text="💡 ¿Qué es el root?" FontWeight="Bold" Foreground="White" FontSize="12" Margin="0,0,0,4"/>
+                                <TextBlock Text="El root permite modificar partes protegidas del sistema. Algunas acciones pueden borrar datos o impedir que el teléfono arranque."
                                            FontSize="11" Foreground="#E3F2FD" TextWrapping="Wrap"/>
                             </StackPanel>
                         </Border>
@@ -160,7 +163,7 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
 
-                            <TextBlock Grid.Row="0" Grid.Column="0" Text="TelÃ©fono:" Style="{StaticResource InfoLabel}" />
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Teléfono:" Style="{StaticResource InfoLabel}" />
                             <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding DeviceManufacturer}" Style="{StaticResource InfoValue}" FontWeight="SemiBold"/>
 
                             <TextBlock Grid.Row="1" Grid.Column="0" Text="Modelo:" Style="{StaticResource InfoLabel}" />
@@ -169,23 +172,41 @@
                             <TextBlock Grid.Row="2" Grid.Column="0" Text="Android:" Style="{StaticResource InfoLabel}" />
                             <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DeviceAndroidVersion}" Style="{StaticResource InfoValue}" />
 
-                            <TextBlock Grid.Row="3" Grid.Column="0" Text="BaterÃ­a:" Style="{StaticResource InfoLabel}" />
-                            <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding DeviceBattery}" Style="{StaticResource InfoValue}" />
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Batería:" Style="{StaticResource InfoLabel}" />
+                            <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding DeviceBattery}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource InfoValue}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsBatteryBelowMinimum}" Value="True">
+                                                <Setter Property="Foreground" Value="#EF5350" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
 
                             <TextBlock Grid.Row="4" Grid.Column="0" Text="Root:" Style="{StaticResource InfoLabel}" />
                             <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal">
-                                <TextBlock Text="âœ“ Ya tiene root" Foreground="#66BB6A" FontWeight="Bold"
+                                <TextBlock Text="✓ Ya tiene root" Foreground="#66BB6A" FontWeight="Bold"
                                            Visibility="{Binding IsDeviceRooted, Converter={StaticResource BoolToVis}}" />
-                                <TextBlock Text="âœ— Sin root" Foreground="#EF5350" FontWeight="Bold"
+                                <TextBlock Text="✗ Sin root" Foreground="#EF5350" FontWeight="Bold"
                                            Visibility="{Binding IsDeviceRooted, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}" />
                             </StackPanel>
 
                             <TextBlock Grid.Row="5" Grid.Column="0" Text="Bloqueo:" Style="{StaticResource InfoLabel}" />
                             <StackPanel Grid.Row="5" Grid.Column="1" Orientation="Horizontal">
-                                <TextBlock Text="Desbloqueado" Foreground="#66BB6A" FontWeight="Bold"
-                                           Visibility="{Binding BootloaderUnlocked, Converter={StaticResource BoolToVis}}" />
-                                <TextBlock Text="Bloqueado" Foreground="#FFA726" FontWeight="Bold"
-                                           Visibility="{Binding BootloaderUnlocked, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}" />
+                                <TextBlock Text="{Binding BootloaderStateText}" FontWeight="Bold">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="#FFA726" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding BootloaderUnlocked}" Value="True">
+                                                    <Setter Property="Foreground" Value="#66BB6A" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                             </StackPanel>
                         </Grid>
 
@@ -195,7 +216,7 @@
                                       Margin="0,8,0,0" />
 
                          <!-- Backup & Restore Section -->
-                         <TextBlock Text="BACKUP Y RESTAURACIÃ“N" Style="{StaticResource SectionTitle}"
+                         <TextBlock Text="BACKUP Y RESTAURACIÓN" Style="{StaticResource SectionTitle}"
                                     Margin="0,16,0,4" />
                          <StackPanel Margin="0,0,0,12">
                              <TextBox Text="{Binding BackupDirectory}"
@@ -213,6 +234,7 @@
                                          Width="80" />
                                  <Button Command="{Binding RestoreBackupCommand}"
                                          Content="Restaurar"
+                                         IsEnabled="{Binding IsDeviceConnected}"
                                          Style="{StaticResource MaterialDesignFlatButton}"
                                          Background="{DynamicResource PrimaryHueMidBrush}"
                                          Foreground="White"
@@ -220,6 +242,7 @@
                                          Width="80" />
                                  <Button Command="{Binding RestoreOriginalBootCommand}"
                                          Content="Restaurar boot"
+                                         IsEnabled="{Binding IsDeviceConnected}"
                                          Style="{StaticResource MaterialDesignFlatButton}"
                                          Padding="12,4"
                                          Margin="6,0,0,0" />
@@ -230,49 +253,60 @@
                 </ScrollViewer>
             </Border>
 
-            <!-- â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ RIGHT PANEL: Root Methods â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
+            <!-- ────────── RIGHT PANEL: Root Methods ────────── -->
             <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
                 <StackPanel Margin="8,0,0,0">
 
-                    <!-- â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• BIG ONE-CLICK BUTTON â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• -->
+                    <!-- ═══════════════════ BIG ONE-CLICK BUTTON ═══════════════════ -->
                     <Border CornerRadius="12" Padding="20" Margin="0,0,0,16"
                             Background="{DynamicResource PrimaryHueMidBrush}">
                         <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="Root automÃ¡tico" FontSize="18" FontWeight="Bold"
+                            <TextBlock Text="Root automático" FontSize="18" FontWeight="Bold"
                                        Foreground="White" HorizontalAlignment="Center" Margin="0,0,0,4"/>
-                            <TextBlock Text="Desbloquea si hace falta y luego instala Magisk. Desbloquear borra el telÃ©fono."
-                                       FontSize="12" Foreground="#E3F2FD" HorizontalAlignment="Center" Margin="0,0,0,10" TextWrapping="Wrap"/>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,14">
-                                <Border Background="#E65100" CornerRadius="4" Padding="8,3" Margin="0,0,8,0">
-                                    <TextBlock Text="Si estÃ¡ cerrado, borra" FontSize="11" Foreground="White" FontWeight="SemiBold"/>
-                                </Border>
-                                <Border Background="#43A047" CornerRadius="4" Padding="8,3" Margin="0,0,8,0">
-                                    <TextBlock Text="Si ya estÃ¡ abierto, no" FontSize="11" Foreground="White" FontWeight="SemiBold"/>
-                                </Border>
-                                <Border Background="#43A047" CornerRadius="4" Padding="8,3">
-                                    <TextBlock Text="Luego Magisk real" FontSize="11" Foreground="White" FontWeight="SemiBold"/>
-                                </Border>
-                            </StackPanel>
+                            <TextBlock Text="{Binding AutomaticRootHeading}" FontSize="15" FontWeight="SemiBold"
+                                       Foreground="White" HorizontalAlignment="Center" Margin="0,2,0,8" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding AutomaticRootExplanation}"
+                                       FontSize="14" Foreground="White" HorizontalAlignment="Center"
+                                       TextAlignment="Center" MaxWidth="650" Margin="0,0,0,14" TextWrapping="Wrap"/>
                             <Button Command="{Binding OneClickRootCommand}"
-                                    Content="ROOTear mi telÃ©fono"
+                                    Content="{Binding AutomaticRootButtonText}"
                                     FontSize="18" FontWeight="Bold"
                                     Padding="40,14"
                                     HorizontalAlignment="Center"
                                     Background="White"
-                                    Foreground="{DynamicResource PrimaryHueMidBrush}"
+                                    Foreground="{StaticResource RootButtonTextBrush}"
                                     Cursor="Hand"
-                                    Visibility="{Binding IsDeviceConnected, Converter={StaticResource BoolToVis}}" />
-                            <TextBlock Text="Conecta un telÃ©fono por USB para comenzar"
-                                       FontSize="12" Foreground="#B3FFFFFF" HorizontalAlignment="Center" Margin="0,8,0,0"
-                                       Visibility="{Binding IsDeviceConnected, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}" />
-                            <TextBlock Text="Con el bootloader cerrado, Root lo desbloquea y formatea el telÃ©fono; el backup no recupera apps, cuentas ni chats. Si ya estÃ¡ abierto, solo modifica el arranque."
-                                       FontSize="11" Foreground="#FFECB3" HorizontalAlignment="Center" TextWrapping="Wrap" Margin="0,10,0,0"
-                                       Visibility="{Binding IsDeviceConnected, Converter={StaticResource BoolToVis}}"/>
+                                    IsEnabled="{Binding CanStartAutomaticRoot}"
+                                    Visibility="{Binding IsDeviceConnected, Converter={StaticResource BoolToVis}}">
+                                <Button.Style>
+                                    <Style TargetType="Button">
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="ButtonBorder" Background="{TemplateBinding Background}"
+                                                            CornerRadius="6" Padding="{TemplateBinding Padding}">
+                                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                          TextElement.Foreground="{TemplateBinding Foreground}" />
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsEnabled" Value="False">
+                                                            <Setter TargetName="ButtonBorder" Property="Background" Value="#E5E7EB" />
+                                                            <Setter Property="Foreground" Value="#334155" />
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
                         </StackPanel>
                     </Border>
 
+                    <Expander Header="Opciones avanzadas" IsExpanded="False" Margin="0,0,0,12">
+                        <StackPanel>
                     <TextBlock Text="OTRAS ACCIONES" Style="{StaticResource SectionTitle}" Opacity="0.6"/>
-                    <TextBlock Text="Root/Magisk desbloquea y formatea si el bootloader cerrado estÃ¡ confirmado; el mÃ©todo Fastboot Boot no desbloquea. La acciÃ³n MediaTek tambiÃ©n borra el telÃ©fono."
+                    <TextBlock Text="Root/Magisk desbloquea y formatea si el bootloader cerrado está confirmado; el método Fastboot Boot no desbloquea. La acción MediaTek también borra el teléfono."
                                FontSize="12" Opacity="0.6" Margin="0,0,0,12" TextWrapping="Wrap" />
 
                     <!-- Recommended Method (highlighted) -->
@@ -329,7 +363,7 @@
                                                     </Border>
                                                 </StackPanel>
                                                 <TextBlock Text="{Binding FriendlyDescription}"
-                                                           FontSize="12" Opacity="0.6" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                                                           FontSize="12" Foreground="#CDD3D8" Margin="0,2,0,0" TextWrapping="Wrap"/>
                                                 <!-- Difficulty + Risk -->
                                                 <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                                                     <Border Background="#E8F5E9" CornerRadius="3" Padding="4,1" Margin="0,0,6,0">
@@ -397,11 +431,14 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
+                        </StackPanel>
+                    </Expander>
+
                 </StackPanel>
             </ScrollViewer>
         </Grid>
 
-        <!-- â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• STATUS BAR â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• -->
+        <!-- ═══════════════════ STATUS BAR ═══════════════════ -->
         <Border Grid.Row="2" Background="{DynamicResource MaterialDesignCardBackground}"
                 BorderThickness="0,1,0,0" BorderBrush="{DynamicResource MaterialDesignDivider}"
                 Padding="16,6">
@@ -421,19 +458,19 @@
                 <WrapPanel Grid.Column="2">
                     <Button Command="{Binding OpenLogFolderCommand}"
                             Style="{StaticResource MaterialDesignFlatButton}" Padding="8,2"
-                            ToolTip="Abrir carpeta de logs" FontSize="11" Margin="0,0,4,0">
-                        ðŸ“ LOGS
+                            ToolTip="Abrir carpeta de logs" FontSize="11" Foreground="#EDE7F6" Margin="0,0,4,0">
+                        📁 LOGS
                     </Button>
                     <Button Command="{Binding ClearLogCommand}"
                             Style="{StaticResource MaterialDesignFlatButton}" Padding="8,2"
-                            ToolTip="Limpiar log" FontSize="11">
-                        LIMPIAR
+                            ToolTip="Limpiar la consola sin borrar los logs guardados" FontSize="11" Foreground="#EDE7F6">
+                        LIMPIAR VISTA
                     </Button>
                 </WrapPanel>
             </Grid>
         </Border>
 
-        <!-- â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• LOG CONSOLE â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• -->
+        <!-- ═══════════════════ LOG CONSOLE ═══════════════════ -->
         <Border Grid.Row="3" BorderThickness="0,1,0,0"
                 BorderBrush="{DynamicResource MaterialDesignDivider}"
                 Background="#1E1E1E" Margin="0,0,0,0">
@@ -466,7 +503,7 @@
                                     Margin="0,0,4,0">
                                 <materialDesign:PackIcon Kind="FolderOpen" Width="14" Height="14" />
                             </Button>
-                            <Button Command="{Binding ClearLogCommand}" ToolTip="Limpiar log"
+                            <Button Command="{Binding ClearLogCommand}" ToolTip="Limpiar la consola sin borrar los logs guardados"
                                     Style="{StaticResource MaterialDesignFlatButton}" Padding="8,2" FontSize="11">
                                 <materialDesign:PackIcon Kind="Delete" Width="14" Height="14" />
                             </Button>
@@ -490,8 +527,8 @@
             </Grid>
         </Border>
 
-        <!-- â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• ROOTING OVERLAY â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• -->
-        <Border Grid.RowSpan="4"
+        <!-- ═══════════════════ ROOTING OVERLAY ═══════════════════ -->
+        <Border Grid.Row="1"
                 Background="#AA000000"
                 Visibility="{Binding IsRooting, Converter={StaticResource BoolToVis}}">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="500">
@@ -501,32 +538,30 @@
                         <RotateTransform x:Name="SpinTransform" Angle="0" />
                     </materialDesign:PackIcon.RenderTransform>
                 </materialDesign:PackIcon>
-                <TextBlock Text="EJECUTANDO ROOT..." FontSize="24" FontWeight="Bold"
+                <TextBlock Text="OPERACIÓN EN CURSO" FontSize="24" FontWeight="Bold"
                            Foreground="White" HorizontalAlignment="Center" Margin="0,16,0,8" />
-                <TextBlock Text="No desconectes el telÃ©fono ni cierres la aplicaciÃ³n"
+                <TextBlock Text="No desconectes el teléfono ni cierres la aplicación"
                            FontSize="14" Foreground="#CCC" HorizontalAlignment="Center" Margin="0,0,0,20" />
 
                 <!-- Progress tips -->
                 <Border Background="#333333" CornerRadius="8" Padding="16" Margin="0,0,0,16">
                     <StackPanel>
-                        <TextBlock Text="QuÃ© estÃ¡ pasando:" FontWeight="Bold" Foreground="#AAA" FontSize="12" Margin="0,0,0,6"/>
-                        <TextBlock Text="â€¢ Verificando conexiÃ³n con el telÃ©fono..." Foreground="#888" FontSize="12" Margin="0,0,0,4"/>
-                        <TextBlock Text="â€¢ Creando backup de seguridad..." Foreground="#888" FontSize="12" Margin="0,0,0,4"/>
-                        <TextBlock Text="â€¢ Preparando archivos de root..." Foreground="#888" FontSize="12" Margin="0,0,0,4"/>
-                        <TextBlock Text="â€¢ Esto puede tardar 5-15 minutos segÃºn el telÃ©fono"
-                                   Foreground="#666" FontSize="11" FontStyle="Italic" Margin="0,4,0,0"/>
+                        <TextBlock Text="Qué está pasando:" FontWeight="Bold" Foreground="#AAA" FontSize="12" Margin="0,0,0,6"/>
+                        <TextBlock Text="• Verificando conexión con el teléfono..." Foreground="#888" FontSize="12" Margin="0,0,0,4"/>
+                        <TextBlock Text="• Consulta la consola para ver el paso actual." Foreground="#B0BEC5" FontSize="12" Margin="0,0,0,4"/>
+                        <TextBlock Text="• El backup automático es parcial y no revierte un formateo." Foreground="#B0BEC5" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,4"/>
                     </StackPanel>
                 </Border>
 
                 <!-- Hang help -->
                 <Border Background="#37474F" CornerRadius="8" Padding="14" Margin="0,0,0,16">
                     <StackPanel>
-                        <TextBlock Text="Â¿Se quedÃ³ colgado?" FontWeight="Bold" Foreground="#FFA726" FontSize="12" Margin="0,0,0,4"/>
+                        <TextBlock Text="¿Se quedó colgado?" FontWeight="Bold" Foreground="#FFA726" FontSize="12" Margin="0,0,0,4"/>
                         <TextBlock TextWrapping="Wrap" Foreground="#B0BEC5" FontSize="11">
                             Si no ves cambios en 10 minutos, el proceso puede haberse detenido.<LineBreak/>
-                            â€¢ MantÃ©n presionado el botÃ³n de encendido 10 segundos para reiniciar<LineBreak/>
-                            â€¢ La app se recuperarÃ¡ automÃ¡ticamente<LineBreak/>
-                            â€¢ Si el flujo llega a modificar el arranque, se conserva una copia para intentar restaurarlo; no garantiza que el dispositivo pueda recuperarse
+                            • Revisa el último mensaje de la consola y usa Cancelar si el proceso no avanza.<LineBreak/>
+                            • No fuerces el reinicio mientras se graba el arranque.<LineBreak/>
+                            • Si se modificó el arranque, la copia original permite intentar restaurarlo, sin garantía de recuperación.
                         </TextBlock>
                     </StackPanel>
                 </Border>

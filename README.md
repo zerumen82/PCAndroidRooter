@@ -5,7 +5,7 @@
 [![.NET 9](https://img.shields.io/badge/.NET-9-512BD4?style=for-the-badge&logo=dotnet)](https://dotnet.microsoft.com/)
 [![WPF](https://img.shields.io/badge/WPF-Desktop-blue?style=for-the-badge&logo=windows)](https://learn.microsoft.com/es-es/dotnet/desktop/wpf/)
 [![MaterialDesign](https://img.shields.io/badge/MaterialDesign-Dark-6200EE?style=for-the-badge)](https://materialdesigninxaml.net/)
-[![Version 1.0.0](https://img.shields.io/badge/Version-1.0.0-4CAF50?style=for-the-badge)](https://github.com/zerumen82/PCAndroidRooter/releases)
+[![Version 1.0.5](https://img.shields.io/badge/Version-1.0.5-4CAF50?style=for-the-badge)](https://github.com/zerumen82/PCAndroidRooter/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)](LICENSE)
 
 ---
@@ -16,26 +16,19 @@ PCAndroidRooter es una aplicación **WPF (.NET 9)** con interfaz **Material Desi
 
 | Acción | Qué hace |
 |--------|----------|
-| 🔓 **Root automático (One-Click)** | Detected bootloader → desbloquea si hace falta → instala Magisk. |
-| 🪄 **Root con Magisk** | Parchea `boot` / `init_boot`, prueba en RAM y graba permanente. |
+| 🔓 **Root automático (One-Click)** | Si el bootloader está cerrado confirmado, avisa antes de desbloquear y formatear; después sigue con Magisk. |
+| 🪄 **Root con Magisk** | Parchea `boot` / `init_boot`; prueba `boot` en RAM cuando es posible y graba solo con comprobaciones válidas. |
 | ⚡ **Arranque temporal (Fastboot Boot)** | Arranca con Magisk en RAM sin flashear nada. |
 | 💾 **Restaurar boot original** | Vuelve al arranque de fábrica si algo falla. |
 | 📂 **Backup y restauración** | Copia parcial de apps, fotos y documentos. |
 
 ---
 
-## ⚡ Instalación (Instalable v1.0.0)
+## ⚡ Instalación (v1.0.5)
 
-Descarga el instalable standalone para Windows (64 bits):
+Ejecuta el instalador Windows x64 generado en `out_exe/installer/PCAndroidRooter_Setup_v1.0.5.exe`. Instala para el usuario actual, crea un acceso directo en Inicio y permite crear otro en el Escritorio. Incluye ADB y fastboot 37.0.0; no requiere .NET ni una descarga de herramientas en el primer arranque.
 
-> 📦 **`PCAndroidRooter_v1.0.0.zip`** — [Releases](https://github.com/zerumen82/PCAndroidRooter/releases) (generado con `dotnet publish -c Release -r win-x64 --self-contained`)
-
-1. Descarga el ZIP desde los **Releases** del repositorio.
-2. Extrae el contenido en una carpeta de tu PC.
-3. Ejecuta `PCAndroidRooter.exe`.
-4. Conecta tu Android por USB con **Depuración USB** activada.
-
-> 💡 No necesitas instalar .NET 9: el instalable es **autocontenido** (`--self-contained`).
+Los logs, backups parciales y sesiones de boot nuevos se guardan bajo `%LocalAppData%\PCAndroidRooter` y permanecen después de desinstalar. El botón **LOGS** abre la carpeta de registros. Si usabas antes el `.exe` portátil, conserva sus archivos anteriores: al usar **Restaurar boot** se migra una sesión válida desde la carpeta del ejecutable o el Escritorio, con la imagen original validada. Los logs y backups antiguos no se importan automáticamente.
 
 ---
 
@@ -46,7 +39,7 @@ Descarga el instalable standalone para Windows (64 bits):
 3. Revisa la información: fabricante, modelo, Android, batería, estado del root y del bootloader.
 4. Elige un método en el panel derecho:
    - **ROOTear mi teléfono** (One-Click): flujo completo automático.
-   - **Root con Magisk**: parcheo manual con confirmación antes de grabar.
+   - **Root con Magisk**: mismo recorrido seguro que Root automático; el botón de ejecución da el consentimiento previo.
    - **Arranque Temporal**: prueba sin modificar la partición.
 5. **Ejecuta** y sigue la consola de logs. Puedes copiar los logs al portapapeles con el botón **Copiar**.
 
@@ -106,8 +99,8 @@ dotnet restore PCAndroidRooter.sln
 dotnet build PCAndroidRooter.sln
 dotnet test PCAndroidRooter.sln
 
-# Publicar instalable standalone (v1.0.0)
-dotnet publish PCAndroidRooter/PCAndroidRooter.csproj -c Release -r win-x64 --self-contained -o out_exe/publish_v1.0.0
+# Publicar ejecutable autónomo y construir instalador con Inno Setup 7
+.\scripts\build-installer.ps1
 ```
 
 Los tests deben quedar siempre en verde (**155/155**) antes de cualquier cambio.
