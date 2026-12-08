@@ -44,12 +44,6 @@
 - El sondeo periódico `adb devices -l` no llena el registro de comandos.
 - Si Root falla, la consola muestra al final los últimos errores registrados en ese intento sin presentar un error recuperable como causa definitiva.
 
-## LOG-02 — Errores de Root visibles
-
-- Durante Root, el indicador de progreso deja la consola y sus controles accesibles.
-- El sondeo periódico `adb devices -l` no llena el registro de comandos.
-- Si Root falla, la consola muestra al final los últimos errores registrados en ese intento sin presentar un error recuperable como causa definitiva.
-
 ## Verificación 2026-12-06
 
 - INST-01: instalador 1.0.5 compilado, instalación y desinstalación reales correctas; logs conservados (2 antes y después). Actualización con ADB activo correcta (1 proceso antes, 0 después; 3 logs antes y después).
